@@ -44,6 +44,17 @@ class VideosDelNino {
   /// que el teléfono del niño y el del padre calculen exactamente el mismo.
   final String ninoId;
 
+  /// Los que el padre puso "de primeros", en su orden (`videos_fijados`).
+  final List<String> fijados;
+
+  /// Los que el padre quitó (`videos_ocultos`).
+  ///
+  /// ⚠️ Las tres listas de arriba los SIGUEN trayendo. Se quitan al ordenar,
+  /// no al traer: el orden del día se baraja sobre el conjunto completo, y si
+  /// quitar un video cambiara el conjunto, se rebarajaría la lista entera y
+  /// al padre le saltarían todos los videos de sitio por borrar uno.
+  final Set<String> ocultos;
+
   const VideosDelNino({
     required this.catalogo,
     required this.youtubers,
@@ -51,17 +62,40 @@ class VideosDelNino {
     required this.rangoEdad,
     required this.categorias,
     this.ninoId = '',
+    this.fijados = const [],
+    this.ocultos = const {},
   });
+
+  /// La misma lista con otra edición del padre. Un objeto nuevo a propósito:
+  /// la vista previa memoriza el orden por identidad.
+  VideosDelNino conEdicion({List<String>? fijados, Set<String>? ocultos}) =>
+      VideosDelNino(
+        catalogo: catalogo,
+        youtubers: youtubers,
+        canalesPadre: canalesPadre,
+        rangoEdad: rangoEdad,
+        categorias: categorias,
+        ninoId: ninoId,
+        fijados: fijados ?? this.fijados,
+        ocultos: ocultos ?? this.ocultos,
+      );
 
   /// El catálogo y los canales del padre van juntos: ambos son contenido
   /// "de categoría", frente a los youtubers que el padre eligió a dedo.
   List<Map<String, dynamic>> get catalogoExtendido =>
       [...catalogo, ...canalesPadre];
 
+  /// Todos, incluidos los que el padre quitó.
   List<Map<String, dynamic>> get todos =>
       [...catalogo, ...canalesPadre, ...youtubers];
 
-  int get total => todos.length;
+  /// Los que el padre quitó, para poder devolverlos.
+  List<Map<String, dynamic>> get quitados => todos
+      .where((v) => ocultos.contains((v['video_id'] ?? '').toString()))
+      .toList();
+
+  /// Los que de verdad verá el niño.
+  int get total => todos.length - quitados.length;
 
   bool get vacio => total == 0;
 }
@@ -194,7 +228,15 @@ class VideosNinoService {
       rangoEdad: rangoEdad,
       categorias: categorias,
       ninoId: ninoId,
+      fijados: idsDe(datoNino?['videos_fijados']),
+      ocultos: idsDe(datoNino?['videos_ocultos']).toSet(),
     );
+  }
+
+  /// Una lista de ids de Firestore, tolerante a lo que venga.
+  static List<String> idsDe(Object? crudo) {
+    if (crudo is! List) return const [];
+    return crudo.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
   }
 
   /// El catálogo curado, una consulta por categoría y todas a la vez.
@@ -385,6 +427,8 @@ class VideosNinoService {
         catalogo: datos.catalogo,
         canalesPadre: datos.canalesPadre,
         youtubers: datos.youtubers,
+        fijados: datos.fijados,
+        ocultos: datos.ocultos,
         dia: dia,
       );
 
@@ -415,6 +459,8 @@ class VideosNinoService {
     required List<Map<String, dynamic>> catalogo,
     required List<Map<String, dynamic>> canalesPadre,
     required List<Map<String, dynamic>> youtubers,
+    List<String> fijados = const [],
+    Set<String> ocultos = const {},
     DateTime? dia,
   }) {
     final hoy = dia ?? DateTime.now();
@@ -446,11 +492,89 @@ class VideosNinoService {
       return copia;
     }
 
-    return mezclarConPrioridad(
+    final mezcla = mezclarConPrioridad(
       catalogo: _porTurnosDeCategoria(revuelto(catalogo), azar),
       canalesPadre: revuelto(canalesPadre),
       youtubers: revuelto(youtubers),
     );
+
+    return aplicarEdicionDelPadre(mezcla, fijados: fijados, ocultos: ocultos);
+  }
+
+  /// Mete una lista nueva en una sesión que ya está en curso, sin que el
+  /// niño lo note.
+  ///
+  /// ── POR QUÉ NO SE REEMPLAZA LA LISTA Y YA ────────────────────────────
+  ///
+  /// Cambiar un youtuber, una categoría o un video cambia el CONJUNTO, y
+  /// con él todo el barajado del día. Reemplazar la lista mandaba al niño a
+  /// otra posición de una lista irreconocible —o directo al video 0 si el
+  /// que sonaba ya no valía—. Para él, "la lista se devolvió al inicio".
+  ///
+  /// Aquí:
+  ///   · lo ya visto se queda como estaba (sin lo que ya no vale), para que
+  ///     deslizar hacia atrás siga llevando adonde el niño espera;
+  ///   · el video en pantalla NO se toca, aunque ya no valga: termina, y lo
+  ///     que sigue ya sale de la lista nueva;
+  ///   · lo que viene después es la lista nueva en su orden, sin repetir lo
+  ///     que ya vio. Así sus próximos videos son los mismos que ve el padre.
+  ///
+  /// Devuelve la lista y el índice donde quedó el video en pantalla.
+  static ({List<Map<String, dynamic>> lista, int indice}) fusionarEnCurso({
+    required List<Map<String, dynamic>> actual,
+    required int indice,
+    required List<Map<String, dynamic>> nueva,
+  }) {
+    if (actual.isEmpty || indice < 0 || indice >= actual.length) {
+      return (lista: nueva, indice: 0);
+    }
+
+    String id(Map<String, dynamic> v) => (v['video_id'] ?? '').toString();
+
+    final permitidos = nueva.map(id).toSet();
+    final enPantalla = actual[indice];
+    final vistos = [
+      for (var i = 0; i < indice; i++)
+        if (permitidos.contains(id(actual[i]))) actual[i],
+    ];
+    final yaVistos = {...vistos.map(id), id(enPantalla)};
+
+    return (
+      lista: [
+        ...vistos,
+        enPantalla,
+        ...nueva.where((v) => !yaVistos.contains(id(v))),
+      ],
+      indice: vistos.length,
+    );
+  }
+
+  /// Quita los videos ocultos y sube los fijados, en el orden del padre.
+  ///
+  /// Va DESPUÉS de barajar, nunca antes: así borrar o fijar un video solo
+  /// mueve ese video, y el resto conserva su sitio relativo. Un fijado que
+  /// ya no está en la lista (se borró de YouTube, cambió la categoría) se
+  /// ignora en silencio.
+  static List<Map<String, dynamic>> aplicarEdicionDelPadre(
+    List<Map<String, dynamic>> orden, {
+    List<String> fijados = const [],
+    Set<String> ocultos = const {},
+  }) {
+    String id(Map<String, dynamic> v) => (v['video_id'] ?? '').toString();
+
+    final visibles = ocultos.isEmpty
+        ? orden
+        : orden.where((v) => !ocultos.contains(id(v))).toList();
+    if (fijados.isEmpty) return visibles;
+
+    final porId = {for (final v in visibles) id(v): v};
+    final primero = [
+      for (final f in fijados)
+        if (porId[f] != null) porId[f]!,
+    ];
+    final yaArriba = primero.map(id).toSet();
+
+    return [...primero, ...visibles.where((v) => !yaArriba.contains(id(v)))];
   }
 
   /// Reparte el catálogo por categoría y va tomando uno de cada una.

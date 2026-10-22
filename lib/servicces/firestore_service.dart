@@ -412,6 +412,50 @@ class FirestoreService {
   }
 
 
+  /// La foto del padre, del catálogo `CatalogoAvatares.padres`. Misma razón
+  /// que la del niño para validar antes de escribir.
+  static Future<void> cambiarAvatarPadre({
+    required String padreId,
+    required String avatarId,
+  }) async {
+    if (!CatalogoAvatares.padres.any((a) => a.id == avatarId)) {
+      throw ArgumentError('Avatar desconocido: $avatarId');
+    }
+
+    await _db.collection('padres').doc(padreId).update({'avatar': avatarId});
+  }
+
+  /// Si el niño puede ver y elegir youtubers. Sin el campo vale `true`: los
+  /// perfiles que existían antes de este interruptor siguen como estaban.
+  static bool youtubersHabilitados(Map<String, dynamic>? datosNino) =>
+      datosNino?['youtubers_habilitados'] != false;
+
+  /// Solo lo escribe el padre: no está en `soloCamposDelNino()` de las reglas.
+  static Future<void> cambiarYoutubersHabilitados({
+    required String ninoId,
+    required bool habilitados,
+  }) async {
+    await _db
+        .collection('ninos')
+        .doc(ninoId)
+        .update({'youtubers_habilitados': habilitados});
+  }
+
+  /// La edición del padre sobre la lista de su hijo: qué sale primero y qué
+  /// se quitó. Las dos van juntas porque quitar un video fijado lo saca
+  /// también de los fijados, y escribirlas por separado dejaría un instante
+  /// en que el niño vería un estado a medias.
+  static Future<void> guardarEdicionLista({
+    required String ninoId,
+    required List<String> fijados,
+    required Set<String> ocultos,
+  }) async {
+    await _db.collection('ninos').doc(ninoId).update({
+      'videos_fijados': fijados,
+      'videos_ocultos': ocultos.toList(),
+    });
+  }
+
   static Future<void> cambiarPasswordNino({
     required String ninoId,
     required String nuevaPassword,
@@ -1125,6 +1169,12 @@ class FirestoreService {
     final doc = await _db.collection('ninos').doc(ninoId).get();
     if (!doc.exists) return [];
     final data = doc.data()!;
+
+    // El padre los apagó para este niño. Se corta aquí y no en cada pantalla:
+    // la lista del niño, la vista previa del padre y el regreso de la galería
+    // pasan todos por este método, así que no pueden contradecirse.
+    if (!youtubersHabilitados(data)) return [];
+
     final List crudos = (data['youtubers_seleccionados'] as List?) ?? [];
 
     final ids =

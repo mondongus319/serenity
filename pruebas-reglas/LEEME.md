@@ -51,6 +51,15 @@ hay que tocar `pruebas.js`.
 - **D. Perfiles viejos** — sin `uid_nino`, que son los que ya existen.
   Incluye la rama transitoria para APK sin actualizar.
 
+- **F. Ataques** — la auditoría del 22-10-2026
+  (`docs/auditoria-seguridad.md`). Cada caso afirma el comportamiento
+  seguro, así que **un ❌ en F es un hueco abierto, no una prueba rota**.
+  Mientras no se arreglen los hallazgos, la corrida termina con 20 ❌ y
+  código de salida 1. Al arreglar uno, su ❌ debe pasar a ✅ y quedarse ahí.
+
+⚠️ Cuando la corrida termina con ❌, `emulators:exec` deja el emulador vivo
+y la siguiente dirá "port taken". Ver abajo cómo matarlo por puerto.
+
 ## Cuándo volver a correrlas
 
 Cada vez que toques `firestore.rules`. Son treinta y pico de comprobaciones

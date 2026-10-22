@@ -163,3 +163,250 @@ diez segundos.
 - Abrir la vista previa del padre y el perfil del niño a la vez: los primeros
   diez videos deben coincidir uno a uno, y el primero de cada cuatro debe ser
   de los canales que agregó el padre.
+
+---
+
+## 3. Feed a pantalla completa y gestos tipo TikTok (14 de octubre de 2026)
+
+### Lo que se pedía
+
+Video a todo el ancho, tres botones arriba (Salir · Canales · Buscar), que
+al deslizar el video no se corte de golpe, tocar en cualquier parte para
+pausar y mantener apretado para ir más rápido.
+
+### Qué cambió
+
+- **El reproductor pasó DEBAJO del feed.** Antes estaba encima y se tragaba
+  los toques: deslizar o tocar sobre el video no hacía nada. Ahora el
+  `PageView` está encima, con fondo transparente, y la página actual deja
+  un hueco vacío justo donde está el video. El dedo funciona en toda la
+  pantalla y no se dibuja nada sobre el video (salvo el ▶ de pausa).
+- **El video sube con el dedo sin dejar de sonar.** La capa del reproductor
+  se traslada `(indice - page) * alto`, lo mismo que la página. Es solo un
+  `Transform`: el WebView no se recrea. La regla de que el reproductor no
+  vive dentro del `PageView` sigue intacta.
+- **Se carga al asentarse, no en `onPageChanged`.** `onPageChanged` dispara
+  a mitad del arrastre y cortaba el video con el dedo encima. Ahora carga el
+  `ScrollEndNotification`. Sigue habiendo un solo camino de carga.
+- **Sin destello negro.** La página nueva enseña su miniatura hasta que el
+  reproductor reporta `playing` (`_videoVisible`).
+- **Toque = pausa, mantener = 2x.** Los controles del paquete se ocultan
+  (`hideControls: true`); la barra fina de progreso se conserva.
+- **Botones arriba.** Sin el riel, `_kFranjaRiel` desapareció y el video usa
+  todo el ancho. El botón "Saltar" se quitó: deslizar ya funciona sobre el
+  video, así que un video trabado se pasa igual que cualquier otro.
+- **El fondo desenfocado bajó de capa.** Dentro de la página quedaría pintado
+  encima del reproductor, así que ahora es la capa más baja del `Stack`
+  (debajo del reproductor) y se funde al cambiar de video. La sombra del
+  video también vive en la capa del reproductor, detrás de él.
+- `recargarVideosYoutubersSinReset` ahora mueve la página con `jumpToPage`.
+  Antes la dejaba desfasada de `indice`, y con el reproductor desplazándose
+  según la página ese desfase lo habría sacado de la pantalla.
+
+### Youtubers por niño
+
+`ninos/{id}.youtubers_habilitados` (sin el campo = `true`). Lo cambia el
+padre desde el detalle del hijo (`YoutubersNinoCard`). Apagado:
+
+- `obtenerYoutubersNino()` devuelve vacío → no salen en la lista del niño ni
+  en la vista previa del padre (siguen coincidiendo).
+- El botón Canales no se dibuja.
+- El campo entra en la huella del feed: el cambio se aplica en vivo.
+- `youtubers_seleccionados` no se toca: al reactivarlo vuelven los mismos.
+
+No necesita reglas nuevas: el padre ya escribe su hijo y el campo no está en
+`soloCamposDelNino()`, así que el dispositivo del niño no puede cambiarlo.
+
+### Qué probar en el teléfono
+
+- Deslizar despacio: el video sube sonando y la miniatura del siguiente
+  entra por debajo, sin negro.
+- Soltar a medias: vuelve al mismo video sin recargarlo.
+- Tocar sobre el video y fuera de él: pausa / reanuda.
+- Mantener apretado: aparece "2x"; al soltar, vuelve a 1x.
+- Apagar youtubers desde el padre con el niño viendo un video de youtuber:
+  se corta y desaparece el botón Canales.
+
+---
+
+## 4. El padre edita la lista, como una playlist (14 de octubre de 2026)
+
+En la vista previa del padre, como la fila de reproducción de Spotify:
+
+- **Mantener presionado (o tomar el ≡) y arrastrar** → el video va donde se
+  suelte, en cualquier punto de la lista. La paginación se quitó porque
+  impedía arrastrar entre páginas; la lista sigue siendo perezosa (builder +
+  `cacheWidth` en las miniaturas).
+- **Deslizar a la derecha** → sale de primero.
+- **Deslizar a la izquierda** → se quita, con "Deshacer". Los quitados tienen
+  su pestaña y se devuelven con un toque.
+- **"Orden automático"** → borra lo acomodado (con "Deshacer").
+
+### Cómo se guarda un arrastre
+
+El orden se rebaraja cada día, así que "el video X en el puesto 40" no
+sobreviviría a mañana. Se guarda el **tramo de arriba** tal como lo dejó el
+padre: desde el primero hasta donde soltó el último video
+(`max(acomodados, destino + 1)`). Ese tramo queda fijo; debajo sigue el
+orden automático, y lo nuevo del catálogo cae ahí.
+
+Se guarda en `ninos/{id}.videos_fijados` (ids en orden) y
+`ninos/{id}.videos_ocultos`. Lo escribe solo el padre: ninguno de los dos
+está en `soloCamposDelNino()`.
+
+### ⚠️ La edición se aplica DESPUÉS de barajar
+
+`VideosNinoService.aplicarEdicionDelPadre` corre sobre el orden ya
+calculado. Si los quitados salieran del conjunto ANTES de barajar, borrar un
+video cambiaría la semilla efectiva y la lista entera se rebarajaría: al
+padre le saltarían todos los videos de sitio por quitar uno. Por eso
+`VideosDelNino.catalogo/youtubers/canalesPadre` **siguen trayendo** los
+quitados, y por eso el reproductor recibe `datos.todos` como base de
+rearmado (con la lista filtrada, el niño barajaría otro conjunto al volver
+de la galería). Lo cuida `test/videos_nino_service_test.dart`.
+
+### Por qué se guarda con 1,2 s de espera
+
+El teléfono del niño escucha estos campos (entran en la huella) y rearma la
+lista con cada cambio, lo que consulta la API de YouTube por cada canal del
+padre. Reordenar diez videos seguidos serían diez recargas; con la espera es
+una. Al salir de la pantalla o recargar, lo pendiente se guarda antes.
+
+---
+
+## 5. La lista del niño se actualiza sin que lo note (16 de octubre de 2026)
+
+### El síntoma
+
+Al cambiar un youtuber (el niño desde la galería, o el padre), la lista del
+niño "se devolvía al inicio".
+
+### Las dos causas
+
+1. **Había dos caminos de recarga.** Al volver de la galería,
+   `recargarVideosYoutubersSinReset` rebarajaba la lista entera; a la vez,
+   el listener de Firestore recargaba por su cuenta. Se borró el primero (y
+   con él `_baseSinYoutubers` y el parámetro `catalogoBusqueda`): la galería
+   guarda en Firestore y el listener es el único que recarga.
+2. **Reemplazar la lista es moverlo de sitio.** Cambiar el conjunto cambia
+   todo el barajado del día, y si el video en pantalla ya no valía se
+   saltaba al video 0 — y se cargaba aunque el niño siguiera en la galería.
+
+### Cómo quedó: `VideosNinoService.fusionarEnCurso`
+
+- Lo ya visto se queda (sin lo que ya no vale).
+- **El video en pantalla no se toca, aunque ya no valga: termina.** En
+  cuanto el niño pasa a otro, `_podarRetirado` lo saca para que no pueda
+  volver a él deslizando hacia atrás.
+- Lo que sigue es la lista nueva en su orden, sin repetir lo visto: sus
+  próximos videos son los mismos que ve el padre.
+- Ya no hay aviso "¡Tienes videos nuevos!": la idea es que no se note.
+
+⚠️ **Esto invierte una decisión anterior.** Antes, si el padre quitaba la
+categoría del video que sonaba, se cortaba en el acto ("dejar terminar
+'solo este' convertiría el control parental en una sugerencia"). Se cambió
+a pedido: un corte brusco era peor experiencia. El video retirado sigue
+como máximo hasta su final.
+
+Lo cuidan las pruebas de `fusionarEnCurso` en
+`test/videos_nino_service_test.dart`.
+
+---
+
+## 6. Videos fuera de su categoría (16 de octubre de 2026)
+
+### Lo que NO era
+
+- **La consulta de la app** pide bien: `categorias_rango arrayContains
+  "cat_X__edad"`, una por categoría elegida, filtradas por plan, y los
+  canales del padre se filtran por `id_categoria`.
+- **El cambio de categorías** llega bien: `categorias_permitidas` está en la
+  huella del reproductor → `obtener` → `fusionarEnCurso`. La vista previa del
+  padre lee lo mismo al abrirse.
+- **La búsqueda por palabra clave**: 170 de 4.323 videos, y casi todos
+  encajan.
+- **Etiquetas viejas**: `limpiarCatalogo` borra todo cada día.
+
+### Lo que SÍ era: categorías por canal
+
+`canales_admin` asigna categorías por **canal**, y cada video heredaba todas.
+Medido con un script de solo lectura: **49 de 185 canales están en varias
+categorías**, y el 26 % del catálogo estaba en más de una. En Deportes salían
+episodios de Caillou y "Latte o Cortado?"; en Música, "The Water Cycle".
+
+### La regla: `functions/clasificar-categorias.js`
+
+- Canal en **una** categoría → como siempre (se confía en la curaduría).
+- Canal en **varias** → el video va a las categorías **estrictas** (Música,
+  Deportes, Familia, Motivación, Experimentos) solo si su **título** las
+  nombra, y a las **amplias** (Educación, Ciencia, Documentales, Trivias,
+  Cultura) sin condición.
+- Sin ninguna → no entra. Mejor un video menos que uno fuera de lugar.
+- Solo el título: la descripción trae el texto fijo del canal y haría que
+  todo pareciera de todo.
+
+Simulado sobre el catálogo real antes de desplegar:
+
+```
+Música 711→671 · Deportes 605→518 · Experimentos 566→417
+Familia 573→381 · Motivación 844→608 · amplias sin cambio
+31 videos quedan fuera (clases de inglés, canciones de cuna en canales
+que no son de Música)
+```
+
+`node clasificar-categorias.js` corre la autoprueba con títulos reales.
+Para añadir señales a una categoría, se edita `SENALES`; una categoría nueva
+sin señales no se filtra.
+
+⚠️ Aplica a partir de la siguiente corrida de `fetchVideosScheduled` después
+de `firebase deploy --only functions`.
+
+### Pendiente que se vio de paso
+
+- **968 de 4.153 videos de canal duran menos de 60 s** (Shorts): la ruta de
+  canales no aplica `MIN_DURACION_SEGUNDOS`, que sí aplica la de búsqueda.
+  Incluye avisos como "Visita nuestro perfil y encuentra el enlace 🔗".
+- `Smile and Learn - English` está en el catálogo con videos en inglés.
+
+---
+
+## 7. Pasar de video sin pausa: dos reproductores (16 de octubre de 2026)
+
+### Lo que se veía
+
+Al deslizar: pausa, la miniatura **del video anterior**, y el nuevo aparecía
+de golpe.
+
+### Las tres causas
+
+1. **La miniatura del paquete.** Con `hideThumbnail: false`,
+   `youtube_player_flutter` pinta su propia miniatura con
+   `metadata.videoId`, que es el del ÚLTIMO video que sonó. Mientras el nuevo
+   cargaba, enseñaba la del anterior; al pausar, tapaba el cuadro congelado.
+   Ahora `hideThumbnail: true`: la miniatura buena la pone la página.
+2. **Destapar antes de tiempo.** Tras `load()` el controlador sigue
+   reportando `playing` con los datos del anterior. Ahora el hueco solo se
+   destapa si `metaData.videoId == _idActivo` (el paquete manda `VideoData`
+   al pasar a `playing`), y la miniatura se **funde** (220 ms).
+3. **Un solo reproductor.** El siguiente empezaba a bajar al soltar el dedo.
+
+### Cómo quedó
+
+Dos controladores fijos que se turnan: el **activo** suena y la **reserva**
+carga muda el siguiente, se pausa en su primer cuadro (`_reservaLista`) y se
+pega a la página siguiente. Al deslizar entra el video, no una foto; al
+soltar, `_alCambiarPagina` intercambia papeles (`unMute` + `play`) y la que
+quedó libre prepara el próximo.
+
+- Hacia atrás no hay reserva: carga como antes, con miniatura.
+- Tras una recarga o una poda, `_prepararReserva(indice + 1)` la reapunta.
+- Si la reserva falla (código 100, etc.) se deja de contar con ella y el
+  activo carga por el camino normal, que ya sabe saltar videos rotos.
+- `YoutubePlayerBuilder` se quitó (solo servía para pantalla completa, que
+  no tiene botón); la pantalla se fija en vertical en `initState`.
+- La barra fina de progreso la dibuja `_BarraProgreso`: con
+  `hideControls: true` el paquete no la mostraba (se había dicho que sí).
+
+⚠️ Son dos WebViews en vez de uno. Probar en un Android de gama baja con
+`flutter run --release`: memoria y que el deslizamiento no se trabe.
+

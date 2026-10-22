@@ -2,6 +2,8 @@ const { onSchedule }          = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError }  = require("firebase-functions/v2/https");
 const { onDocumentUpdated }   = require("firebase-functions/v2/firestore");
 const { defineSecret }        = require("firebase-functions/params");
+// Qué categorías le tocan a cada video de un canal que está en varias.
+const { categoriasDelVideo }  = require("./clasificar-categorias");
 // ✅ Se eliminó `const { parseStringPromise } = require("xml2js");`
 // Solo lo usaba obtenerVideosViaRss(), que ya no existe. Puedes quitar
 // xml2js de functions/package.json cuando despliegues.
@@ -633,6 +635,12 @@ async function ejecutarFetchCanalesAdmin(apiKey, onProgreso) {
       for (const video of videosFiltrados) {
         if (!video.video_id) continue;
 
+        // Antes cada video heredaba TODAS las categorías de su canal: un
+        // canal en Deportes y Familia metía sus dibujos animados en
+        // Deportes. Ver clasificar-categorias.js.
+        const catsVideo = categoriasDelVideo(cats, video.titulo);
+        if (!catsVideo.length) { totalOmitidos++; continue; }
+
         const docRef = db.collection("videos_catalogo").doc(video.video_id);
         const meta   = duracionMap[video.video_id];
 
@@ -640,7 +648,7 @@ async function ejecutarFetchCanalesAdmin(apiKey, onProgreso) {
           let dataActual = existentesMap[video.video_id].data();
           let hayUpdate  = false;
 
-          for (const cat of cats) {
+          for (const cat of catsVideo) {
             const updateData = mergeCategoriaEnDocExistente(
               dataActual, cat.categoriaId, cat.categoriaNombre, cat.rangoEdad
             );
@@ -655,7 +663,7 @@ async function ejecutarFetchCanalesAdmin(apiKey, onProgreso) {
           continue;
         }
 
-        const { categorias_info, categorias_rango } = construirCategoriasInfo(cats);
+        const { categorias_info, categorias_rango } = construirCategoriasInfo(catsVideo);
 
         await docRef.set({
           video_id:          video.video_id,

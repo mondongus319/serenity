@@ -1,4 +1,7 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../servicces/videos_nino_service.dart';
@@ -8,15 +11,40 @@ import '../common/serenity_header.dart';
 /// Vista previa: lo que el padre verá que verá su hijo.
 ///
 /// ─────────────────────────────────────────────────────────────────────────
-/// POR QUÉ ESTÁ PAGINADA
+/// NUNCA `...lista.map(...)` DENTRO DE LA LISTA
 ///
 /// La primera versión agrupaba los videos por origen y dibujaba cada grupo
 /// con `...grupo.videos.map(...)`. Eso **anulaba la pereza del ListView**:
 /// con 800 videos construía 800 tarjetas de una sola vez y disparaba 800
 /// descargas de miniatura al mismo tiempo. La pantalla se arrastraba.
 ///
-/// Ahora se muestran de a [_porPagina]. Solo existen 15 tarjetas y 15
-/// miniaturas a la vez, sin importar si el niño tiene 50 videos o 5.000.
+/// Después se paginó de a 15. Ya no hace falta: la lista es un
+/// `SliverReorderableList`/`SliverList` con builder, que solo construye las
+/// tarjetas que están en pantalla, y las miniaturas se decodifican al tamaño
+/// de la tarjeta (`cacheWidth`). La paginación se quitó porque impedía
+/// arrastrar un video de una página a otra.
+///
+/// ─────────────────────────────────────────────────────────────────────────
+/// EL PADRE ORGANIZA LA LISTA, COMO LA FILA DE SPOTIFY
+///
+/// · Mantener presionado (o tomar el ≡) y arrastrar → el video va donde el
+///   padre lo suelte.
+/// · Deslizar a la derecha → sale de primero.
+/// · Deslizar a la izquierda → se quita, con "Deshacer". Los quitados viven
+///   en su propia pestaña y se pueden devolver.
+///
+/// ── CÓMO SE GUARDA UN ARRASTRE ───────────────────────────────────────
+///
+/// El orden se rebaraja cada día con la semilla, así que no basta con
+/// recordar "el video X va en el puesto 40": mañana el puesto 40 sería otro
+/// video. Lo que se guarda es el TRAMO de arriba tal como lo dejó el padre
+/// (`videos_fijados`), desde el primero hasta donde soltó el último video.
+/// Ese tramo se queda fijo; lo que hay debajo sigue en orden automático.
+/// Lo que el padre acomodó a mano se respeta siempre, y lo nuevo que llega
+/// al catálogo cae en la parte automática.
+///
+/// Esta pantalla no guarda nada: avisa a `VideosPreviewScreen`, que es la
+/// dueña de la edición y de cuándo se escribe en Firestore.
 /// ─────────────────────────────────────────────────────────────────────────
 class VideosPreviewBody extends StatefulWidget {
   final String nombreNino;
@@ -29,6 +57,12 @@ class VideosPreviewBody extends StatefulWidget {
   final void Function(Map<String, dynamic> video) onAbrirVideo;
   final VoidCallback onRecargar;
 
+  final void Function(Map<String, dynamic> video) onFijar;
+  final VoidCallback onRestablecerOrden;
+  final void Function(List<String> fijados) onReordenarFijados;
+  final void Function(Map<String, dynamic> video) onQuitar;
+  final void Function(Map<String, dynamic> video) onRestaurar;
+
   const VideosPreviewBody({
     super.key,
     required this.nombreNino,
@@ -39,6 +73,11 @@ class VideosPreviewBody extends StatefulWidget {
     required this.onVolver,
     required this.onAbrirVideo,
     required this.onRecargar,
+    required this.onFijar,
+    required this.onRestablecerOrden,
+    required this.onReordenarFijados,
+    required this.onQuitar,
+    required this.onRestaurar,
   });
 
   @override
@@ -47,12 +86,11 @@ class VideosPreviewBody extends StatefulWidget {
 
 /// De dónde salió cada video. Reemplaza a los grupos de la versión anterior:
 /// la misma información, pero como filtro en vez de como secciones enormes.
-enum _Origen { todos, catalogo, canales, youtubers }
+enum _Origen { todos, catalogo, canales, youtubers, quitados }
+
+String _idDe(Map<String, dynamic> v) => (v['video_id'] ?? '').toString();
 
 class _VideosPreviewBodyState extends State<VideosPreviewBody> {
-  static const int _porPagina = 15;
-
-  int _pagina = 1;
   _Origen _filtro = _Origen.todos;
 
   final ScrollController _scroll = ScrollController();
@@ -62,8 +100,16 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
     super.didUpdateWidget(old);
     // Al cambiar de hijo o al recargar, volver a la página 1. Si no, el padre
     // podría quedar en la página 30 de una lista que ahora tiene 4 videos.
-    if (old.datos != widget.datos) {
-      _pagina = 1;
+    //
+    // Se compara la LISTA y no el objeto: cada edición del padre crea un
+    // `VideosDelNino` nuevo con las mismas listas, y quitar un video en la
+    // página 3 no debe mandarlo de vuelta a la página 1.
+    if (!identical(old.datos?.catalogo, widget.datos?.catalogo)) {
+      _filtro = _Origen.todos;
+    }
+    // Se devolvió el último quitado: su pestaña desaparece.
+    if (_filtro == _Origen.quitados &&
+        (widget.datos?.quitados.isEmpty ?? true)) {
       _filtro = _Origen.todos;
     }
   }
@@ -111,6 +157,8 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
         return orden.where((v) => v['origen'] == 'canal_padre').toList();
       case _Origen.youtubers:
         return orden.where((v) => v['origen'] == 'youtuber').toList();
+      case _Origen.quitados:
+        return d.quitados;
       case _Origen.todos:
         // ── POR QUÉ NO ES `d.todos` ──────────────────────────────────
         //
@@ -143,24 +191,8 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
     }
   }
 
-  void _irAPagina(int p) {
-    setState(() => _pagina = p);
-    // Subir al principio: quedarse a mitad de la lista tras cambiar de
-    // página desorienta.
-    if (_scroll.hasClients) {
-      _scroll.animateTo(
-        0,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
   void _cambiarFiltro(_Origen o) {
-    setState(() {
-      _filtro = o;
-      _pagina = 1;
-    });
+    setState(() => _filtro = o);
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
@@ -235,7 +267,9 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
       );
     }
 
-    if (d.vacio) {
+    // Si el padre quitó TODOS, no es que no haya videos: tiene que poder
+    // llegar a la pestaña de quitados para devolverlos.
+    if (d.vacio && d.quitados.isEmpty) {
       return const _Mensaje(
         icono: Icons.video_library_outlined,
         texto: 'Aún no hay videos para estas categorías y esta edad.\n\n'
@@ -243,26 +277,30 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
       );
     }
 
-    final lista = _filtrados(d);
-    final totalPaginas =
-        lista.isEmpty ? 1 : (lista.length / _porPagina).ceil();
-    final pagina = _pagina > totalPaginas ? totalPaginas : _pagina;
-    final desde = (pagina - 1) * _porPagina;
-    final hasta =
-        (desde + _porPagina) > lista.length ? lista.length : desde + _porPagina;
-    final visibles = lista.isEmpty ? <Map<String, dynamic>>[] : lista.sublist(desde, hasta);
+    final orden = _ordenDe(d);
+    final enTodos = _filtro == _Origen.todos;
+    final enQuitados = _filtro == _Origen.quitados;
+
+    // Los acomodados por el padre ya vienen arriba del todo en `orden`
+    // (`aplicarEdicionDelPadre`): son el tramo inicial.
+    final fijadosSet = d.fijados.toSet();
+    final acomodados =
+        orden.takeWhile((v) => fijadosSet.contains(_idDe(v))).length;
+
+    final lista = enTodos ? orden : _filtrados(d);
 
     return Column(
       children: [
         _FiltroOrigen(
-          datos: d,
+          orden: orden,
+          quitados: d.quitados.length,
           activo: _filtro,
           onCambiar: _cambiarFiltro,
         ),
 
         // Que el padre VEA la prioridad que tienen sus canales. Es una
         // función de pago: si no se nota, siente que pagó por nada.
-        if (d.canalesPadre.isNotEmpty) ...[
+        if (d.canalesPadre.isNotEmpty && !enQuitados) ...[
           const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -292,73 +330,181 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
 
         Expanded(
           child: lista.isEmpty
-              ? const _Mensaje(
-                  icono: Icons.filter_alt_off_outlined,
-                  texto: 'No hay videos de este origen.',
+              ? _Mensaje(
+                  icono: enQuitados
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.filter_alt_off_outlined,
+                  texto: enQuitados
+                      ? 'No has quitado ningún video.'
+                      : 'No hay videos de este origen.',
                 )
-              // itemCount = solo los 15 visibles (+1 por el paginador).
-              // Esta es la corrección de fondo: antes se construían todos.
-              : ListView.builder(
+              : CustomScrollView(
                   controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                  itemCount: visibles.length + 1,
-                  itemBuilder: (_, i) {
-                    if (i == visibles.length) {
-                      return _Paginador(
-                        pagina: pagina,
-                        totalPaginas: totalPaginas,
-                        desde: desde + 1,
-                        hasta: hasta,
-                        total: lista.length,
-                        onIr: _irAPagina,
-                      );
-                    }
-                    final v = visibles[i];
-                    return _TarjetaVideo(
-                      video: v,
-                      onTap: () => widget.onAbrirVideo(v),
-                    );
-                  },
+                  slivers: [
+                    if (enTodos)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                        sliver: SliverToBoxAdapter(
+                          child: acomodados == 0
+                              ? const _Pista()
+                              : _BarraOrden(
+                                  acomodados: acomodados,
+                                  onRestablecer: widget.onRestablecerOrden,
+                                ),
+                        ),
+                      ),
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                      sliver: enTodos
+                          ? _listaOrdenable(orden, acomodados)
+                          : SliverList(
+                              delegate: SliverChildBuilderDelegate(
+                                (_, i) => _fila(lista[i],
+                                    fijado: fijadosSet.contains(
+                                        _idDe(lista[i])),
+                                    enQuitados: enQuitados),
+                                childCount: lista.length,
+                              ),
+                            ),
+                    ),
+                  ],
                 ),
         ),
       ],
+    );
+  }
+
+  /// "Todos": la lista entera, y cualquier video se arrastra a cualquier
+  /// sitio. Ver "CÓMO SE GUARDA UN ARRASTRE" arriba.
+  Widget _listaOrdenable(List<Map<String, dynamic>> orden, int acomodados) {
+    return SliverReorderableList(
+      itemCount: orden.length,
+      proxyDecorator: _alLevantar,
+      onReorderStart: (_) => HapticFeedback.lightImpact(),
+      onReorder: (viejo, nuevo) {
+        // Convención de Flutter: al bajar un elemento, `nuevo` cuenta la
+        // posición que él mismo deja libre.
+        if (nuevo > viejo) nuevo -= 1;
+        if (nuevo == viejo) return;
+        final ids = orden.map(_idDe).toList();
+        ids.insert(nuevo, ids.removeAt(viejo));
+        HapticFeedback.selectionClick();
+        // El tramo fijo llega hasta donde cayó el video: todo lo que queda
+        // por encima de él es parte de lo que el padre acomodó.
+        widget.onReordenarFijados(ids.sublist(0, max(acomodados, nuevo + 1)));
+      },
+      itemBuilder: (_, i) => _fila(
+        orden[i],
+        fijado: i < acomodados,
+        indiceArrastre: i,
+      ),
+    );
+  }
+
+  /// Una fila: deslizable para quitar o subir, y arrastrable si viene
+  /// [indiceArrastre]. La llave va en la raíz: la necesitan tanto
+  /// `Dismissible` como la lista ordenable.
+  Widget _fila(
+    Map<String, dynamic> v, {
+    required bool fijado,
+    bool enQuitados = false,
+    int? indiceArrastre,
+  }) {
+    if (enQuitados) {
+      return _TarjetaVideo(
+        key: ValueKey('q_${_idDe(v)}'),
+        video: v,
+        apagada: true,
+        onTap: () => widget.onAbrirVideo(v),
+        onRestaurar: () => widget.onRestaurar(v),
+      );
+    }
+
+    final tarjeta = _TarjetaVideo(
+      video: v,
+      fijado: fijado,
+      asa: indiceArrastre == null
+          ? null
+          : ReorderableDragStartListener(
+              index: indiceArrastre,
+              child: const _Asa(),
+            ),
+      onTap: () => widget.onAbrirVideo(v),
+    );
+
+    return _Deslizable(
+      key: ValueKey('v_${_idDe(v)}'),
+      onQuitar: () => widget.onQuitar(v),
+      onFijar: () => widget.onFijar(v),
+      child: indiceArrastre == null
+          ? tarjeta
+          // Mantener presionada la tarjeta en cualquier punto también la
+          // levanta, como en Spotify. El ≡ es para quien prefiere no esperar.
+          : ReorderableDelayedDragStartListener(
+              index: indiceArrastre,
+              child: tarjeta,
+            ),
+    );
+  }
+
+  /// La tarjeta que se arrastra "se levanta": un poco más grande y con
+  /// sombra, para que el dedo sienta que la tiene agarrada.
+  Widget _alLevantar(Widget hijo, int _, Animation<double> anim) {
+    return AnimatedBuilder(
+      animation: anim,
+      builder: (_, c) {
+        final t = Curves.easeOut.transform(anim.value);
+        return Transform.scale(
+          scale: 1 + 0.03 * t,
+          child: Material(
+            color: Colors.transparent,
+            elevation: 10 * t,
+            shadowColor: Colors.black54,
+            borderRadius: BorderRadius.circular(14),
+            child: c,
+          ),
+        );
+      },
+      child: hijo,
     );
   }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FILTRO POR ORIGEN — sustituye a las secciones agrupadas
+//
+// Los números salen de `orden`, no de las listas de origen: esas siguen
+// trayendo los videos que el padre quitó.
 // ─────────────────────────────────────────────────────────────────────────────
 class _FiltroOrigen extends StatelessWidget {
-  final VideosDelNino datos;
+  final List<Map<String, dynamic>> orden;
+  final int quitados;
   final _Origen activo;
   final void Function(_Origen) onCambiar;
 
   const _FiltroOrigen({
-    required this.datos,
+    required this.orden,
+    required this.quitados,
     required this.activo,
     required this.onCambiar,
   });
 
   @override
   Widget build(BuildContext context) {
+    int cuantos(String origen) =>
+        orden.where((v) => v['origen'] == origen).length;
+    final canales = cuantos('canal_padre');
+    final youtubers = cuantos('youtuber');
+
     final opciones = <List<dynamic>>[
-      [_Origen.todos, 'Todos', datos.total, AppColors.textPearl],
-      [_Origen.catalogo, 'Catálogo', datos.catalogo.length, AppColors.accentCyan],
-      if (datos.canalesPadre.isNotEmpty)
-        [
-          _Origen.canales,
-          'Tus canales',
-          datos.canalesPadre.length,
-          AppColors.accentViolet
-        ],
-      if (datos.youtubers.isNotEmpty)
-        [
-          _Origen.youtubers,
-          'Youtubers',
-          datos.youtubers.length,
-          const Color(0xFFFF9800)
-        ],
+      [_Origen.todos, 'Todos', orden.length, AppColors.textPearl],
+      [_Origen.catalogo, 'Catálogo', cuantos('catalogo'), AppColors.accentCyan],
+      if (canales > 0)
+        [_Origen.canales, 'Tus canales', canales, AppColors.accentViolet],
+      if (youtubers > 0)
+        [_Origen.youtubers, 'Youtubers', youtubers, const Color(0xFFFF9800)],
+      if (quitados > 0)
+        [_Origen.quitados, 'Quitados', quitados, _kRojoQuitar],
     ];
 
     return SizedBox(
@@ -377,7 +523,8 @@ class _FiltroOrigen extends StatelessWidget {
 
           return GestureDetector(
             onTap: () => onCambiar(origen),
-            child: Container(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
               padding: const EdgeInsets.symmetric(horizontal: 13),
               alignment: Alignment.center,
               decoration: BoxDecoration(
@@ -406,102 +553,173 @@ class _FiltroOrigen extends StatelessWidget {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PAGINADOR
-// ─────────────────────────────────────────────────────────────────────────────
-class _Paginador extends StatelessWidget {
-  final int pagina;
-  final int totalPaginas;
-  final int desde;
-  final int hasta;
-  final int total;
-  final void Function(int) onIr;
+const Color _kRojoQuitar = Color(0xFFE57373);
 
-  const _Paginador({
-    required this.pagina,
-    required this.totalPaginas,
-    required this.desde,
-    required this.hasta,
-    required this.total,
-    required this.onIr,
+/// Deslizar a la izquierda para quitar, a la derecha para subirlo de
+/// primero.
+///
+/// Subirlo NO descarta la fila: `confirmDismiss` devuelve `false`, la
+/// tarjeta vuelve a su sitio con su animación y la lista la sube arriba.
+class _Deslizable extends StatelessWidget {
+  final VoidCallback onQuitar;
+  final VoidCallback onFijar;
+  final Widget child;
+
+  const _Deslizable({
+    super.key,
+    required this.onQuitar,
+    required this.onFijar,
+    required this.child,
   });
-
-  /// Qué números mostrar. Con 800 videos hay 54 páginas: pintar 54 botones
-  /// sería tan inservible como la lista completa. Se muestra una ventana
-  /// alrededor de la actual, con la primera y la última siempre visibles.
-  List<int?> _ventana() {
-    if (totalPaginas <= 7) {
-      return List<int?>.generate(totalPaginas, (i) => i + 1);
-    }
-
-    final numeros = <int>{1, totalPaginas};
-    for (var p = pagina - 1; p <= pagina + 1; p++) {
-      if (p > 1 && p < totalPaginas) numeros.add(p);
-    }
-
-    final ordenadas = numeros.toList()..sort();
-    final salida = <int?>[];
-    for (var i = 0; i < ordenadas.length; i++) {
-      if (i > 0 && ordenadas[i] - ordenadas[i - 1] > 1) salida.add(null);
-      salida.add(ordenadas[i]);
-    }
-    return salida;
-  }
 
   @override
   Widget build(BuildContext context) {
-    if (totalPaginas <= 1) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 14, bottom: 4),
-        child: Center(
+    return Dismissible(
+      key: key!,
+      confirmDismiss: (direccion) async {
+        if (direccion == DismissDirection.startToEnd) {
+          onFijar();
+          return false;
+        }
+        return true;
+      },
+      onDismissed: (_) => onQuitar(),
+      background: const _FondoDeslizar(
+        alineacion: Alignment.centerLeft,
+        color: AppColors.accentViolet,
+        icono: Icons.vertical_align_top_rounded,
+        texto: 'De primero',
+      ),
+      secondaryBackground: const _FondoDeslizar(
+        alineacion: Alignment.centerRight,
+        color: _kRojoQuitar,
+        icono: Icons.delete_outline_rounded,
+        texto: 'Quitar',
+      ),
+      child: child,
+    );
+  }
+}
+
+class _FondoDeslizar extends StatelessWidget {
+  final Alignment alineacion;
+  final Color color;
+  final IconData icono;
+  final String texto;
+
+  const _FondoDeslizar({
+    required this.alineacion,
+    required this.color,
+    required this.icono,
+    required this.texto,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final aLaIzquierda = alineacion == Alignment.centerLeft;
+    final etiqueta = Text(
+      texto,
+      style: GoogleFonts.poppins(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 22),
+      alignment: alineacion,
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: aLaIzquierda
+            ? [Icon(icono, color: color, size: 22), const SizedBox(width: 6), etiqueta]
+            : [etiqueta, const SizedBox(width: 6), Icon(icono, color: color, size: 22)],
+      ),
+    );
+  }
+}
+
+/// Cuántos videos acomodó el padre, y la salida de vuelta al orden
+/// automático. Sin ella, quien arrastró un video hasta el puesto 300 se
+/// quedaría con 300 videos fijos para siempre.
+class _BarraOrden extends StatelessWidget {
+  final int acomodados;
+  final VoidCallback onRestablecer;
+
+  const _BarraOrden({required this.acomodados, required this.onRestablecer});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Icon(Icons.push_pin_rounded,
+            size: 15, color: AppColors.accentViolet),
+        const SizedBox(width: 7),
+        Expanded(
           child: Text(
-            '$total ${total == 1 ? "video" : "videos"}',
+            acomodados == 1
+                ? '1 video acomodado por ti'
+                : '$acomodados videos acomodados por ti',
             style: GoogleFonts.poppins(
-              fontSize: 11,
-              color: AppColors.textMuted,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPearl,
             ),
           ),
         ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 4),
-      child: Column(
-        children: [
-          Text(
-            'Mostrando $desde–$hasta de $total',
+        TextButton(
+          onPressed: onRestablecer,
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.accentCyan,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            visualDensity: VisualDensity.compact,
+          ),
+          child: Text(
+            'Orden automático',
             style: GoogleFonts.poppins(
               fontSize: 11,
-              color: AppColors.textMuted,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 12),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _Flecha(
-                icono: Icons.chevron_left_rounded,
-                activo: pagina > 1,
-                onTap: () => onIr(pagina - 1),
+        ),
+      ],
+    );
+  }
+}
+
+/// Cómo se edita la lista, mientras el padre no haya fijado nada. Sin esto
+/// los dos gestos serían invisibles.
+class _Pista extends StatelessWidget {
+  const _Pista();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.accentViolet.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.accentViolet.withOpacity(0.22)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.tips_and_updates_outlined,
+              size: 18, color: AppColors.accentViolet),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Mantén presionado un video y arrástralo para ordenar. '
+              'Desliza → para ponerlo de primero, ← para quitarlo.',
+              style: GoogleFonts.poppins(
+                fontSize: 11,
+                height: 1.45,
+                color: AppColors.textPearl,
               ),
-              ..._ventana().map(
-                (p) => p == null
-                    ? const _Puntos()
-                    : _NumeroPagina(
-                        numero: p,
-                        actual: p == pagina,
-                        onTap: () => onIr(p),
-                      ),
-              ),
-              _Flecha(
-                icono: Icons.chevron_right_rounded,
-                activo: pagina < totalPaginas,
-                onTap: () => onIr(pagina + 1),
-              ),
-            ],
+            ),
           ),
         ],
       ),
@@ -509,107 +727,16 @@ class _Paginador extends StatelessWidget {
   }
 }
 
-class _NumeroPagina extends StatelessWidget {
-  final int numero;
-  final bool actual;
-  final VoidCallback onTap;
-
-  const _NumeroPagina({
-    required this.numero,
-    required this.actual,
-    required this.onTap,
-  });
+class _Asa extends StatelessWidget {
+  const _Asa();
 
   @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: actual ? null : onTap,
-      child: Container(
-        width: 34,
-        height: 34,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          gradient: actual
-              ? const LinearGradient(
-                  colors: [AppColors.accentViolet, AppColors.accentCyan],
-                )
-              : null,
-          color: actual ? null : AppColors.bgCard,
-          border: Border.all(
-            color: actual ? Colors.transparent : Colors.white.withOpacity(0.08),
-            width: 1,
-          ),
-        ),
-        child: Text(
-          '$numero',
-          style: GoogleFonts.poppins(
-            fontSize: 12,
-            fontWeight: actual ? FontWeight.w800 : FontWeight.w500,
-            color: actual ? Colors.white : AppColors.textMuted,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Puntos extends StatelessWidget {
-  const _Puntos();
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: 22,
-        height: 34,
-        child: Center(
-          child: Text(
-            '…',
-            style: GoogleFonts.poppins(
-              fontSize: 13,
-              color: AppColors.textMuted,
-            ),
-          ),
-        ),
+  Widget build(BuildContext context) => Padding(
+        // Área de toque generosa: es lo que se agarra con el pulgar.
+        padding: const EdgeInsets.fromLTRB(10, 12, 4, 12),
+        child: Icon(Icons.drag_handle_rounded,
+            size: 24, color: AppColors.textMuted),
       );
-}
-
-class _Flecha extends StatelessWidget {
-  final IconData icono;
-  final bool activo;
-  final VoidCallback onTap;
-
-  const _Flecha({
-    required this.icono,
-    required this.activo,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: activo ? onTap : null,
-      child: Container(
-        width: 34,
-        height: 34,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          color: AppColors.bgCard,
-          border: Border.all(
-            color: Colors.white.withOpacity(0.08),
-            width: 1,
-          ),
-        ),
-        child: Icon(
-          icono,
-          size: 19,
-          color: activo
-              ? AppColors.accentCyan
-              : AppColors.textMuted.withOpacity(0.35),
-        ),
-      ),
-    );
-  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -667,7 +794,27 @@ class _TarjetaVideo extends StatelessWidget {
   final Map<String, dynamic> video;
   final VoidCallback onTap;
 
-  const _TarjetaVideo({required this.video, required this.onTap});
+  /// Lo acomodó el padre: borde violeta.
+  final bool fijado;
+
+  /// Solo en la pestaña de quitados: devolverlo a la lista.
+  final VoidCallback? onRestaurar;
+
+  /// El asa de arrastre (≡), a la derecha. Solo en "Todos".
+  final Widget? asa;
+
+  /// Un video quitado se ve atenuado.
+  final bool apagada;
+
+  const _TarjetaVideo({
+    super.key,
+    required this.video,
+    required this.onTap,
+    this.fijado = false,
+    this.onRestaurar,
+    this.asa,
+    this.apagada = false,
+  });
 
   String _duracion(int segundos) {
     if (segundos <= 0) return '';
@@ -711,13 +858,22 @@ class _TarjetaVideo extends StatelessWidget {
 
     return GestureDetector(
       onTap: onTap,
-      child: Container(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 200),
+        opacity: apagada ? 0.6 : 1,
+        child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: AppColors.bgCard,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withOpacity(0.06), width: 1),
+          border: Border.all(
+            color: fijado
+                ? AppColors.accentViolet.withOpacity(0.45)
+                : Colors.white.withOpacity(0.06),
+            width: fijado ? 1.3 : 1,
+          ),
         ),
         child: Row(
           children: [
@@ -732,15 +888,32 @@ class _TarjetaVideo extends StatelessWidget {
                         child: Icon(Icons.play_circle_outline_rounded,
                             color: AppColors.textMuted, size: 24),
                       )
-                    : Image.network(
-                        thumb,
-                        fit: BoxFit.cover,
-                        // Una miniatura caída no puede romper la fila entera.
-                        errorBuilder: (_, __, ___) => Container(
-                          color: AppColors.bgField,
-                          child: Icon(Icons.broken_image_outlined,
-                              color: AppColors.textMuted, size: 22),
-                        ),
+                    : Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Image.network(
+                            thumb,
+                            fit: BoxFit.cover,
+                            // Decodificada al tamaño de la tarjeta (108 px
+                            // × densidad), no a 480×360: con la lista
+                            // entera desplazable, la memoria se nota.
+                            cacheWidth: 216,
+                            // Una miniatura caída no puede romper la fila
+                            // entera.
+                            errorBuilder: (_, __, ___) => Container(
+                              color: AppColors.bgField,
+                              child: Icon(Icons.broken_image_outlined,
+                                  color: AppColors.textMuted, size: 22),
+                            ),
+                          ),
+                          // El ▶ que antes iba a la derecha: ese sitio ahora
+                          // es del 📌, y tocar la tarjeta sigue abriendo el
+                          // video.
+                          const Center(
+                            child: Icon(Icons.play_circle_fill_rounded,
+                                color: Colors.white70, size: 22),
+                          ),
+                        ],
                       ),
               ),
             ),
@@ -808,11 +981,19 @@ class _TarjetaVideo extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 6),
-            const Icon(Icons.play_circle_fill_rounded,
-                color: AppColors.accentCyan, size: 26),
+            const SizedBox(width: 2),
+            if (onRestaurar != null)
+              IconButton(
+                tooltip: 'Devolver a la lista',
+                onPressed: onRestaurar,
+                icon: const Icon(Icons.settings_backup_restore_rounded,
+                    color: AppColors.accentCyan, size: 24),
+              )
+            else
+              ?asa,
           ],
         ),
+      ),
       ),
     );
   }

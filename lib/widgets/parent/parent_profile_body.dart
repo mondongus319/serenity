@@ -1,8 +1,12 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../servicces/firestore_service.dart';
 import '../../servicces/premium_service.dart';
 import '../../utils/app_colors.dart';
+import '../../utils/catalogo_avatares.dart';
 import '../../utils/catalogo_categorias.dart';
+import '../common/avatar_nino.dart';
 import '../common/dialogo_premium.dart';
 import '../common/serenity_header.dart';
 
@@ -71,7 +75,7 @@ class ParentProfileBody extends StatelessWidget {
                       ),
                       child: Column(
                         children: [
-                          _AvatarSection(nombre: nombre),
+                          _AvatarSection(nombre: nombre, padreId: padreId),
                           const SizedBox(height: 22),
                           _TarjetaPlan(padreId: padreId),
                           const SizedBox(height: 16),
@@ -476,39 +480,51 @@ class _HeaderIconButton extends StatelessWidget {
 // ─── AVATAR ───────────────────────────────────────────────────────────────────
 class _AvatarSection extends StatelessWidget {
   final String nombre;
-  const _AvatarSection({required this.nombre});
+  final String padreId;
+  const _AvatarSection({required this.nombre, required this.padreId});
+
+  Future<void> _elegir(BuildContext context, String? actual) async {
+    final elegido = await SelectorAvatar.mostrar(
+      context: context,
+      nombreNino: nombre,
+      avatarActual: actual,
+      opciones: CatalogoAvatares.padres,
+      subtitulo: 'Así te verás en Serenity',
+    );
+    if (elegido == null || elegido == actual) return;
+    try {
+      await FirestoreService.cambiarAvatarPadre(
+        padreId: padreId,
+        avatarId: elegido,
+      );
+    } catch (e) {
+      debugPrint('cambiarAvatarPadre error: $e');
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No pudimos guardar tu foto. Intenta de nuevo.')),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Container(
-          width: 80,
-          height: 80,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              colors: [AppColors.accentViolet, AppColors.accentCyan],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.accentViolet.withOpacity(0.4),
-                blurRadius: 20,
-                spreadRadius: 2,
-              ),
-            ],
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            nombre.isNotEmpty ? nombre[0].toUpperCase() : '?',
-            style: GoogleFonts.poppins(
-              fontSize: 32,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
+        // El mismo widget que el avatar del niño: sin foto elegida enseña la
+        // inicial de siempre, igual que antes.
+        StreamBuilder<DocumentSnapshot>(
+          stream: FirestoreService.streamPadre(padreId),
+          builder: (context, snap) {
+            final datos = snap.data?.data() as Map<String, dynamic>?;
+            final actual = CatalogoAvatares.idDe(datos);
+            return AvatarNino(
+              avatarId: actual,
+              nombre: nombre,
+              tamano: 80,
+              editable: true,
+              onTap: () => _elegir(context, actual),
+            );
+          },
         ),
         const SizedBox(height: 12),
         Text(

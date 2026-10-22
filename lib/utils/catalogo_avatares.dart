@@ -60,6 +60,14 @@ class CatalogoAvatares {
     Avatar('nina', 'Niña'),
   ];
 
+  /// Los que puede elegir el PADRE. Van aparte para que el selector del niño
+  /// no le ofrezca ser "papá", pero `porId` los encuentra igual: el mismo
+  /// `AvatarNino` pinta los dos.
+  static const List<Avatar> padres = [
+    Avatar('papa', 'Papá'),
+    Avatar('mama', 'Mamá'),
+  ];
+
   /// El avatar con ese id, o `null` si no existe.
   ///
   /// Devuelve `null` —y no uno por defecto— a propósito. Quien pinta decide
@@ -71,7 +79,7 @@ class CatalogoAvatares {
   /// avatar que se retiró del catálogo. En los tres, la app sigue.
   static Avatar? porId(String? id) {
     if (id == null || id.isEmpty) return null;
-    for (final a in todos) {
+    for (final a in [...todos, ...padres]) {
       if (a.id == id) return a;
     }
     return null;

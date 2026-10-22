@@ -139,17 +139,6 @@ class _ChildYoutubeScreenState extends State<ChildYoutubeScreen> {
       // calcula el mismo orden sin necesidad de que nadie se lo mande.
       final todos = VideosNinoService.ordenDeReproduccion(datos);
 
-      // ── EL BUSCADOR TIENE QUE VER LO MISMO QUE EL REPRODUCTOR ───────
-      //
-      // Antes esta lista era solo `[...delCatalogo, ...delPadre]`, sin los
-      // youtubers. O sea que un niño podía estar viendo un video de un
-      // youtuber, escribir su nombre en el buscador y no encontrar nada.
-      // Peor: son justo los que él mismo eligió, los que más va a buscar.
-      //
-      // Se arma desde `todos` para que buscador y reproductor tengan
-      // literalmente el mismo contenido, sin poder desincronizarse.
-      final catalogo = List<Map<String, dynamic>>.from(todos);
-
       if (todos.isEmpty) {
         setError(
           'Aún no hay videos disponibles para mostrar. Vuelve más tarde.',
@@ -170,7 +159,6 @@ class _ChildYoutubeScreenState extends State<ChildYoutubeScreen> {
         MaterialPageRoute(
           builder: (_) => YoutubeAutoPlayScreen(
             videos: todos,
-            catalogoBusqueda: List<Map<String, dynamic>>.from(catalogo),
             nombreNino: widget.nombreNino,
             ninoId: widget.idNino,
           ),

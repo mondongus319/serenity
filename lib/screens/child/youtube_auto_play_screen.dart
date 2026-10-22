@@ -14,15 +14,12 @@ import 'child_youtubers_gallery_screen.dart';
 class YoutubeAutoPlayScreen extends StatefulWidget {
   final List<Map<String, dynamic>> videos;
 
-  final List<Map<String, dynamic>> catalogoBusqueda;
-
   final String nombreNino;
   final String ninoId;
 
   const YoutubeAutoPlayScreen({
     super.key,
     required this.videos,
-    required this.catalogoBusqueda,
     required this.nombreNino,
     required this.ninoId,
   });
@@ -32,20 +29,46 @@ class YoutubeAutoPlayScreen extends StatefulWidget {
 }
 
 class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
-  late YoutubePlayerController controller;
+  // ═══════════════════════════════════════════════════════════════════════
+  // DOS REPRODUCTORES QUE SE TURNAN
+  //
+  // Con uno solo, el video siguiente empezaba a descargarse cuando el dedo
+  // soltaba la página: el niño veía la miniatura, una pausa, y el video
+  // aparecía de golpe. Eso era el "no se siente fluido".
+  //
+  // Ahora hay dos. Mientras uno suena (el ACTIVO), el otro (la RESERVA)
+  // carga en silencio el video siguiente, lo deja pausado en su primer
+  // cuadro y espera debajo de la página siguiente. Al deslizar, lo que entra
+  // por abajo ya es el video —no una foto— y al soltar arranca al instante:
+  // solo se intercambian los papeles.
+  //
+  // Dos y no más: cada uno es un WebView, y la nota de abajo explica por qué
+  // uno por página ahogaría a un teléfono modesto. Deslizar HACIA ATRÁS no
+  // tiene reserva: carga como antes, con la miniatura mientras tanto.
+  //
+  // Cada controlador vive en su propia capa fija del `Stack` y nunca cambia
+  // de sitio en el árbol (la trampa de `MissingPluginException` de abajo
+  // sigue valiendo para los dos).
+  // ═══════════════════════════════════════════════════════════════════════
+  late final List<YoutubePlayerController> _ctrls;
+  int _activo = 0;
+
+  /// El que suena. Todo lo que pausa, reanuda o acelera habla con este.
+  YoutubePlayerController get controller => _ctrls[_activo];
+  YoutubePlayerController get _reserva => _ctrls[1 - _activo];
+
+  /// El video que se le pidió al activo. Sirve para no destapar el hueco con
+  /// el video viejo: tras `load()` el controlador sigue diciendo `playing`
+  /// unos instantes con los datos del anterior.
+  String _idActivo = '';
+
+  /// Qué página espera la reserva, con qué video, y si ya lo tiene listo
+  /// (cargado y pausado en su primer cuadro).
+  int? _indiceReserva;
+  String? _idReserva;
+  bool _reservaLista = false;
 
   late List<Map<String, dynamic>> _videos;
-
-  /// El catálogo y los canales del padre, SIN los youtubers.
-  ///
-  /// Es la base desde la que se rearma la lista cuando el niño vuelve de la
-  /// galería: allí pudo **quitar** un youtuber, y los suyos se vuelven a
-  /// pedir en ese momento. Si esta base los trajera, los videos del youtuber
-  /// que acaba de quitar seguirían saliendo.
-  ///
-  /// Por eso el buscador NO mira aquí —miraría una lista sin youtubers, y
-  /// son justo los que el niño eligió y más va a buscar— sino `_videos`.
-  late List<Map<String, dynamic>> _baseSinYoutubers;
 
   int indice = 0;
   bool avanzando = false;
@@ -87,6 +110,29 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
 
   bool _recargandoPorCambio = false;
 
+  /// Lo decide el padre por niño (`youtubers_habilitados`). Apagado, el botón
+  /// de Canales desaparece y los videos de youtubers salen de la lista.
+  bool _youtubersHabilitados = true;
+
+  /// El video que sonaba cuando dejó de estar permitido. Se le dejó
+  /// terminar (ver `fusionarEnCurso`); en cuanto el niño pasa a otro, se
+  /// saca de la lista para que no pueda volver a él deslizando hacia atrás.
+  String? _retirado;
+
+  // ── GESTOS ESTILO TIKTOK ───────────────────────────────────────────────
+  /// El niño tocó la pantalla para pausar. Se lleva aparte del estado del
+  /// reproductor para no reconstruir la pantalla en cada tic de posición.
+  bool _pausadoPorNino = false;
+
+  /// Mantiene el dedo apretado: el video va a 2x mientras no lo suelte.
+  bool _rapido = false;
+
+  /// El video de la página actual ya está sonando. Hasta entonces la página
+  /// enseña su miniatura encima del reproductor, que está cargando debajo:
+  /// así no hay un destello negro entre un video y el siguiente. Al
+  /// destaparse, la miniatura se funde en vez de desaparecer de golpe.
+  bool _videoVisible = false;
+
   // ═══════════════════════════════════════════════════════════════════════
   // EL FEED VERTICAL
   //
@@ -98,20 +144,18 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   // niño ya conoce, y de paso aparece algo que antes no existía: deslizar
   // hacia abajo para volver al video anterior.
   //
-  // ── UN SOLO REPRODUCTOR, NO UNO POR PÁGINA ───────────────────────────
+  // ── NO UN REPRODUCTOR POR PÁGINA ─────────────────────────────────────
   //
   // `youtube_player_flutter` monta un WebView por reproductor. Un
   // `PageView` con un reproductor en cada página tendría tres o cuatro
   // WebViews vivos a la vez y ahogaría a un teléfono modesto.
   //
-  // Esta pantalla ya usaba UN controlador que se reapunta con `load()`, y
-  // eso se conserva: **solo la página que está en pantalla monta el
-  // reproductor**; las demás enseñan la miniatura. Al soltar el dedo,
-  // `onPageChanged` reapunta el controlador y el video arranca.
+  // Por eso son dos fijos que se reapuntan con `load()` (ver "DOS
+  // REPRODUCTORES QUE SE TURNAN"); las demás páginas enseñan la miniatura.
   //
-  // Eso además es obligatorio, no una optimización: `YoutubePlayerBuilder`
-  // entrega UN widget `player`, y el mismo widget no puede estar dos veces
-  // en el árbol. Si dos páginas lo dibujaran a la vez, Flutter reventaría.
+  // `YoutubePlayerBuilder` se quitó: entrega UN solo widget `player` y solo
+  // servía para la pantalla completa, que ya no tiene botón. Sin él, la
+  // pantalla se fija en vertical en `initState`.
   // ═══════════════════════════════════════════════════════════════════════
   late final PageController _paginas;
 
@@ -120,11 +164,8 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     super.initState();
     _videos = List<Map<String, dynamic>>.from(widget.videos);
     _paginas = PageController(initialPage: indice);
-    _baseSinYoutubers = widget.catalogoBusqueda
-        .where((v) => (v['origen'] ?? '').toString() != 'youtuber')
-        .map((v) => Map<String, dynamic>.from(v))
-        .toList();
-    iniciarControlador(indice);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    _iniciarControladores();
     _armarVigia();
     searchController.addListener(onSearchChanged);
     _escucharCambiosDelPadre();
@@ -137,6 +178,11 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
         FirestoreService.streamNino(widget.ninoId).listen((doc) {
       if (!doc.exists) return;
       final data = doc.data() as Map<String, dynamic>? ?? {};
+
+      final habilitados = FirestoreService.youtubersHabilitados(data);
+      if (habilitados != _youtubersHabilitados && mounted) {
+        setState(() => _youtubersHabilitados = habilitados);
+      }
 
       final huella = _huellaDe(data);
 
@@ -174,8 +220,14 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       return v.map((e) => e.toString()).toList()..sort();
     }
 
+    // El interruptor de youtubers entra en la huella: al apagarlo el padre,
+    // los videos de youtubers tienen que salir de la lista en ese momento.
     return '${lista('categorias_permitidas').join(',')}'
-        '|${lista('youtubers_seleccionados').join(',')}';
+        '|${lista('youtubers_seleccionados').join(',')}'
+        '|${FirestoreService.youtubersHabilitados(data)}'
+        // Los fijados en SU orden (sin ordenar): reordenar es un cambio.
+        '|${VideosNinoService.idsDe(data['videos_fijados']).join(',')}'
+        '|${lista('videos_ocultos').join(',')}';
   }
 
   /// Rehace la lista con las categorías nuevas, sin cortar la reproducción.
@@ -188,10 +240,6 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       _recargandoPorCambio = false;
       return;
     }
-
-    final idEnPantalla = _videos.isNotEmpty
-        ? (videoActual['video_id'] ?? '').toString()
-        : '';
 
     try {
       final datos = await VideosNinoService.obtener(
@@ -219,61 +267,39 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
         return;
       }
 
-      // ── LA DECISIÓN QUE IMPORTA ───────────────────────────────────────
+      // ── LA DECISIÓN QUE IMPORTA (cambió el 16 de octubre de 2026) ──────
       //
-      // Si el video que está sonando SIGUE permitido, no se toca: cortarle
-      // un video a la mitad a un niño porque su papá activó una categoría
-      // nueva sería un castigo por algo bueno.
+      // Antes, si el video en pantalla dejaba de estar permitido, se cortaba
+      // y se saltaba al video 0. Para el niño eso era "la lista se devolvió
+      // al inicio", y pasaba también cuando ÉL cambiaba sus youtubers.
       //
-      // Si YA NO está permitido, se corta. El padre quitó esa categoría a
-      // propósito, y dejar terminar "solo este" convertiría el control
-      // parental en una sugerencia.
-      final indiceNuevo = idEnPantalla.isEmpty
-          ? -1
-          : nuevos.indexWhere(
-              (v) => (v['video_id'] ?? '').toString() == idEnPantalla,
-            );
-
-      final sigueValiendo = indiceNuevo >= 0;
+      // Ahora nada se corta: el video en pantalla termina, lo ya visto se
+      // queda y solo cambia lo que viene después. El niño no nota que la
+      // lista se actualizó. Detalle en `fusionarEnCurso`.
+      final fusion = VideosNinoService.fusionarEnCurso(
+        actual: _videos,
+        indice: indice,
+        nueva: nuevos,
+      );
+      final idEnPantalla = (videoActual['video_id'] ?? '').toString();
+      final sigueValiendo = nuevos.any(
+        (v) => (v['video_id'] ?? '').toString() == idEnPantalla,
+      );
 
       setState(() {
-        _videos = nuevos;
-        _baseSinYoutubers = [...datos.catalogo, ...datos.canalesPadre];
-        indice = sigueValiendo ? indiceNuevo : 0;
-        reproducirVideoBuscado = false;
-        videoBuscado = null;
-        mostrarSiguiente = false;
-        avanzando = false;
+        _videos = fusion.lista;
+        indice = fusion.indice;
+        _retirado = sigueValiendo ? null : idEnPantalla;
       });
 
-      // El `PageView` tiene su propia idea de en qué página está y no se
-      // entera de que la lista cambió. Sin esto, el niño se quedaría en la
-      // página 40 de una lista que ahora tiene 12 videos.
+      // El `PageView` no se entera de que la lista cambió. Se le dice en
+      // qué página quedó el video en pantalla: es el mismo video, así que
+      // el salto no se ve.
       if (_paginas.hasClients) {
         _paginas.jumpToPage(indice);
       }
-
-      if (!sigueValiendo) {
-        // Se cambia el video CON EL MISMO controlador, no creando uno nuevo.
-        //
-        // `iniciarControlador()` construye un YoutubePlayerController y lo
-        // asigna al campo. Llamarlo aquí dejaría el anterior vivo y sin
-        // liberar —una fuga por cada cambio de categoría— y además el
-        // YoutubePlayerBuilder del build seguiría apuntando al viejo, así
-        // que el video ni siquiera cambiaría en pantalla.
-        //
-        // `load()` es lo que ya usa el resto del archivo para pasar de un
-        // video a otro.
-        yaInicio = true;
-        controller.load(idDeIndice(0));
-        _armarVigia();
-      }
-
-      _avisarAlNino(
-        sigueValiendo
-            ? '¡Tienes videos nuevos!'
-            : 'Tus papás cambiaron tus categorías',
-      );
+      // Lo que sigue pudo cambiar: la reserva se reapunta si hace falta.
+      _prepararReserva(indice + 1);
     } catch (e) {
       // Un fallo aquí NO puede cortarle los videos al niño: se queda con la
       // lista que ya tenía y se reintentará al siguiente cambio.
@@ -283,32 +309,23 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     }
   }
 
-  void _avisarAlNino(String texto) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.bgCard,
-        duration: const Duration(seconds: 3),
-        content: Row(
-          children: [
-            const Icon(Icons.auto_awesome_rounded,
-                size: 18, color: AppColors.accentCyan),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                texto,
-                style: GoogleFonts.poppins(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPearl,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  /// Saca de la lista el video retirado, una vez que ya no está en pantalla.
+  void _podarRetirado() {
+    final id = _retirado;
+    if (id == null) return;
+    final i = _videos.indexWhere((v) => (v['video_id'] ?? '').toString() == id);
+    if (i < 0) {
+      _retirado = null;
+      return;
+    }
+    if (i == indice) return; // sigue sonando
+    setState(() {
+      _videos.removeAt(i);
+      if (i < indice) indice--;
+      _retirado = null;
+    });
+    if (i < indice + 1 && _paginas.hasClients) _paginas.jumpToPage(indice);
+    _prepararReserva(indice + 1);
   }
 
   @override
@@ -321,9 +338,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       ..dispose();
     searchFocus.dispose();
     _paginas.dispose();
-    controller
-      ..removeListener(escucharEstado)
-      ..dispose();
+    for (final c in _ctrls) {
+      c.dispose();
+    }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     super.dispose();
   }
@@ -339,23 +356,120 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   // `precacheImage` para un asset que ya no se muestra. Trabajo y memoria
   // gastados en un teléfono infantil, a cambio de nada.
 
-  void iniciarControlador(int idx) {
-    yaInicio = false;
+  static YoutubePlayerController _nuevoControlador(String id, {required bool mudo}) =>
+      YoutubePlayerController(
+        initialVideoId: id,
+        flags: YoutubePlayerFlags(
+          autoPlay: true,
+          mute: mudo,
+          // Los controles del paquete se dibujan en Flutter encima del video
+          // (el iframe ya va con controls=0). Aquí no hacen falta: se pausa
+          // tocando la pantalla y se acelera manteniéndola, como en TikTok, y
+          // además el feed queda encima del reproductor y no les llegaría el
+          // toque. La barra de progreso la dibuja `_BarraProgreso`: el
+          // paquete la esconde junto con los controles.
+          hideControls: true,
+          disableDragSeek: true,
+          // ⚠️ La miniatura del paquete usa `metadata.videoId`, que es el
+          // del ÚLTIMO video que sonó: mientras el nuevo carga enseñaba la
+          // del ANTERIOR, y al pausar tapaba el cuadro congelado con ella.
+          // La miniatura buena ya la pone la página.
+          hideThumbnail: true,
+          enableCaption: false,
+          loop: false,
+          useHybridComposition: true,
+          controlsVisibleAtStart: false,
+        ),
+      );
 
-    controller = YoutubePlayerController(
-      initialVideoId: idDeIndice(idx),
-      flags: const YoutubePlayerFlags(
-        autoPlay: true,
-        mute: false,
-        hideControls: false,
-        disableDragSeek: true,
-        hideThumbnail: false,
-        enableCaption: false,
-        loop: false,
-        useHybridComposition: true,
-        controlsVisibleAtStart: false,
-      ),
-    )..addListener(escucharEstado);
+  void _iniciarControladores() {
+    yaInicio = false;
+    _idActivo = idDeIndice(indice);
+    final hayReserva = _videos.length > 1;
+    _indiceReserva = hayReserva ? (indice + 1) % _videos.length : null;
+    _idReserva = hayReserva ? idDeIndice(_indiceReserva!) : null;
+
+    _ctrls = [
+      _nuevoControlador(_idActivo, mudo: false),
+      // Sin lista que precargar, la reserva arranca con el mismo id: así
+      // nunca recibe un id vacío, y queda muda y fuera de pantalla.
+      _nuevoControlador(_idReserva ?? _idActivo, mudo: true),
+    ];
+    for (final c in _ctrls) {
+      c.addListener(() => _escucharControlador(c));
+    }
+  }
+
+  void _escucharControlador(YoutubePlayerController c) {
+    if (!mounted) return;
+    if (identical(c, controller)) {
+      escucharEstado();
+    } else {
+      _escucharReserva(c);
+    }
+  }
+
+  /// La reserva solo tiene un trabajo: cargar el siguiente y quedarse quieta.
+  void _escucharReserva(YoutubePlayerController c) {
+    final v = c.value;
+    // Sin nada que preparar (lista de un video, o justo tras intercambiar)
+    // no tiene por qué sonar, ni siquiera mudo y fuera de pantalla.
+    if (_idReserva == null) {
+      if (v.isPlaying) c.pause();
+      return;
+    }
+
+    if (_erroresQueNoSeArreglan.contains(v.errorCode)) {
+      // Que lo descubra el activo cuando le toque: el camino normal ya sabe
+      // saltar un video roto. Aquí solo se deja de contar con la reserva.
+      _idReserva = null;
+      return;
+    }
+
+    if (v.playerState == PlayerState.playing &&
+        v.metaData.videoId == _idReserva) {
+      // Ya bajó lo suficiente para arrancar: se congela en el primer cuadro.
+      c.pause();
+      if (!_reservaLista) setState(() => _reservaLista = true);
+    }
+  }
+
+  /// Le pide a la reserva el video de la página [j] (el siguiente).
+  ///
+  /// Si ya lo tiene, no lo vuelve a cargar: solo actualiza en qué página
+  /// espera. La lista da la vuelta, así que en el último video la reserva
+  /// prepara el primero.
+  void _prepararReserva(int j) {
+    if (!mounted) return;
+    if (_videos.length < 2) {
+      setState(() {
+        _indiceReserva = null;
+        _idReserva = null;
+        _reservaLista = false;
+      });
+      return;
+    }
+    j %= _videos.length;
+    final id = idDeIndice(j);
+    if (id.isEmpty) return;
+    if (id == _idReserva) {
+      if (_indiceReserva != j) setState(() => _indiceReserva = j);
+      return;
+    }
+    setState(() {
+      _indiceReserva = j;
+      _idReserva = id;
+      _reservaLista = false;
+    });
+    _reserva
+      ..mute()
+      ..load(id);
+  }
+
+  /// Carga en el activo, sin reserva (deslizar hacia atrás, búsqueda, vigía).
+  void _cargarEnActivo(String id) {
+    _idActivo = id;
+    controller.load(id);
   }
 
   // ═════════════════════════════════════════════════════════════════════
@@ -414,6 +528,12 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     if (v.playerState == PlayerState.playing) {
       _vigia?.cancel();
       _vigia = null;
+      // Solo si lo que suena es EL video pedido: justo después de `load()`
+      // el controlador todavía reporta `playing` con los datos del anterior,
+      // y destapar ahí enseñaba un instante el video viejo.
+      if (!_videoVisible && v.metaData.videoId == _idActivo) {
+        setState(() => _videoVisible = true);
+      }
     }
 
     if (_erroresQueNoSeArreglan.contains(v.errorCode) && !avanzando) {
@@ -435,6 +555,12 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   // del niño, la búsqueda— termina moviendo la página. Y al asentarse la
   // página, esto carga.
   //
+  // "Asentarse" es el `ScrollEndNotification`, NO `onPageChanged`.
+  // `onPageChanged` salta a mitad del arrastre, en cuanto se cruza la mitad
+  // de la página: el video que el niño estaba viendo se cortaba con el dedo
+  // todavía encima, que era el "se pausa bruscamente". Ahora el video sigue
+  // sonando mientras se desliza y solo cambia cuando la página llega.
+  //
   // Tener un solo camino importa: si el gesto cargara por su cuenta y
   // `irAlSiguiente` también, un video que termina justo mientras el niño
   // desliza dispararía dos cargas y el reproductor se quedaría en un estado
@@ -444,6 +570,12 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     if (!mounted || _videos.isEmpty) return;
     _vigia?.cancel();
 
+    final id = idDeIndice(nuevo);
+    // La reserva ya tiene este video: se intercambian los papeles y arranca
+    // al instante, sin pasar por la miniatura si ya estaba lista.
+    final usarReserva = _indiceReserva == nuevo && _idReserva == id;
+    final reservaLista = _reservaLista;
+
     setState(() {
       indice = nuevo;
       // Al deslizar se abandona el video que vino de la búsqueda: el niño
@@ -452,21 +584,44 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       videoBuscado = null;
       mostrarSiguiente = false;
       avanzando = false;
-      yaInicio = false;
+      _pausadoPorNino = false;
+      if (usarReserva) {
+        _activo = 1 - _activo;
+        yaInicio = true;
+        _videoVisible = reservaLista;
+        // La que era reserva ahora suena; la otra queda libre para el
+        // siguiente.
+        _indiceReserva = null;
+        _idReserva = null;
+        _reservaLista = false;
+      } else {
+        yaInicio = false;
+        _videoVisible = false;
+      }
     });
 
-    controller.load(idDeIndice(nuevo));
+    if (usarReserva) {
+      _idActivo = id;
+      _reserva.pause(); // el que sonaba, ya fuera de pantalla
+      controller
+        ..unMute()
+        ..play();
+    } else {
+      _cargarEnActivo(id);
+    }
+
     _armarVigia();
     _precargarVecinas(nuevo);
+    _podarRetirado();
+    _prepararReserva(nuevo + 1);
   }
 
   /// Baja las miniaturas de las páginas de al lado antes de que se vean.
   ///
   /// Sin esto, cada deslizamiento empezaba con un rectángulo negro mientras
-  /// la miniatura se descargaba — y como ahora esa misma imagen es también el
-  /// fondo de la página, el parpadeo era de pantalla completa. Es la mitad de
-  /// la sensación de "no va fluido": no es que la animación vaya a tirones,
-  /// es que al llegar no hay nada que mirar.
+  /// la miniatura se descargaba. Es la mitad de la sensación de "no va
+  /// fluido": no es que la animación vaya a tirones, es que al llegar no hay
+  /// nada que mirar.
   ///
   /// Se precargan la siguiente y la anterior porque el feed se recorre en los
   /// dos sentidos. Las que ya estén en la caché de imágenes de Flutter no
@@ -519,8 +674,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
         mostrarSiguiente = false;
         avanzando = false;
         yaInicio = false;
+        _videoVisible = false;
       });
-      controller.load(idDeIndice(0));
+      _cargarEnActivo(idDeIndice(0));
       _armarVigia();
       return;
     }
@@ -535,8 +691,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
         mostrarSiguiente = false;
         avanzando = false;
         yaInicio = false;
+        _videoVisible = false;
       });
-      controller.load(idDeIndice(siguiente));
+      _cargarEnActivo(idDeIndice(siguiente));
       _armarVigia();
       return;
     }
@@ -555,16 +712,29 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     // El resto lo hace `_alCambiarPagina`.
   }
 
-  /// El botón de "Siguiente" que ve el niño.
-  ///
-  /// Antes NO existía: los únicos botones eran Volver, Canales y Buscar. Si
-  /// un video se quedaba pegado, el niño no tenía absolutamente nada que
-  /// tocar para pasar al siguiente. Los arreglos de arriba hacen que eso casi
-  /// nunca pase; este botón es para el "casi".
-  void saltarVideoManualmente() {
-    if (avanzando || _videos.isEmpty) return;
-    avanzando = true;
-    irAlSiguiente();
+  // ── EL BOTÓN "SALTAR" SE FUE CON EL RIEL ────────────────────────────
+  //
+  // Existía para un video pegado en negro, cuando deslizar solo funcionaba
+  // FUERA del reproductor. Ahora el feed recibe el dedo en toda la pantalla,
+  // video incluido, así que un video trabado se pasa deslizando igual que
+  // cualquier otro. El vigía sigue saltando solo los que no arrancan.
+
+  /// Un toque en cualquier punto de la pantalla pausa o reanuda.
+  void _alternarPausa() {
+    if (_videos.isEmpty) return;
+    setState(() => _pausadoPorNino = !_pausadoPorNino);
+    _pausadoPorNino ? controller.pause() : controller.play();
+  }
+
+  /// Mantener el dedo apretado = 2x; al soltarlo vuelve a velocidad normal.
+  void _cambiarVelocidad(bool rapido) {
+    if (_videos.isEmpty) return;
+    setState(() {
+      _rapido = rapido;
+      if (rapido) _pausadoPorNino = false;
+    });
+    controller.setPlaybackRate(rapido ? 2.0 : 1.0);
+    if (rapido) controller.play();
   }
 
   void onSearchChanged() {
@@ -608,6 +778,7 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       mostrarBuscador = false;
       buscandoActivo = false;
       resultados = [];
+      _pausadoPorNino = false;
     });
 
     controller.play();
@@ -646,9 +817,10 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       mostrarSiguiente = false;
       avanzando = false;
       yaInicio = false;
+      _videoVisible = false;
     });
 
-    controller.load(videoId);
+    _cargarEnActivo(videoId);
   }
 
   String idDeIndice(int i) => _videos[i]['video_id'] as String? ?? '';
@@ -670,11 +842,6 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   }
 
   void volverAtras() {
-    if (controller.value.isFullScreen) {
-      controller.toggleFullScreenMode();
-      return;
-    }
-
     controller.pause();
     Navigator.pop(context);
   }
@@ -692,176 +859,24 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       ),
     );
 
-    if (!mounted) return;
-
-    if (resultado == true) {
-      await recargarVideosYoutubersSinReset();
-    }
-
-    if (mounted) controller.play();
-  }
-
-  Future<void> recargarVideosYoutubersSinReset() async {
-    final actual = _videos.isNotEmpty
-        ? Map<String, dynamic>.from(videoActual)
-        : <String, dynamic>{};
-
-    final actualVideoId = (actual['video_id'] ?? '').toString();
-
-    final idsSeleccionados =
-        await FirestoreService.obtenerYoutubersNino(widget.ninoId);
-
-    final nuevosYoutubers = idsSeleccionados.isNotEmpty
-        ? await FirestoreService.obtenerVideosYoutubers(idsSeleccionados)
-        : <Map<String, dynamic>>[];
-
-    final Map<String, Map<String, dynamic>> mapaFinal = {};
-
-    if (actualVideoId.isNotEmpty) {
-      mapaFinal[actualVideoId] = actual;
-    }
-
-    for (final v in _baseSinYoutubers) {
-      final id = (v['video_id'] ?? '').toString();
-      if (id.isNotEmpty && !mapaFinal.containsKey(id)) {
-        mapaFinal[id] = Map<String, dynamic>.from(v);
-      }
-    }
-
-    for (final v in nuevosYoutubers) {
-      final id = (v['video_id'] ?? '').toString();
-      if (id.isNotEmpty && !mapaFinal.containsKey(id)) {
-        final video = Map<String, dynamic>.from(v);
-        video['origen'] = 'youtuber';
-        mapaFinal[id] = video;
-      }
-    }
-
-    // ── SE VUELVE A INTERCALAR, NO SE PEGA Y YA ─────────────────────────
-    //
-    // Antes esto devolvía `mapaFinal.values` tal cual: el video actual,
-    // después TODO el catálogo, y los youtubers al final. Con eso, en
-    // cuanto el niño entraba una vez a la galería de youtubers, los
-    // canales que el padre agregó dejaban de tener su 25% garantizado y se
-    // hundían entre cientos de videos del catálogo.
-    //
-    // Es decir: la función de pago se apagaba sola por visitar una
-    // pantalla. Aquí se rearma con la misma mezcla del arranque.
-    final delCatalogo = <Map<String, dynamic>>[];
-    final delPadre = <Map<String, dynamic>>[];
-    final deYoutubers = <Map<String, dynamic>>[];
-
-    for (final v in mapaFinal.values) {
-      switch ((v['origen'] ?? '').toString()) {
-        case 'youtuber':
-          deYoutubers.add(v);
-          break;
-        case 'canal_padre':
-          delPadre.add(v);
-          break;
-        default:
-          delCatalogo.add(v);
-      }
-    }
-
-    // Con la misma semilla del arranque: el orden que sale de aquí es el
-    // mismo que tenía antes de entrar a la galería, más los youtubers
-    // nuevos y menos los que quitó. Con `mezclarConPrioridad` a secas, el
-    // catálogo salía agrupado y la vista previa del padre dejaba de
-    // coincidir con lo que su hijo estaba viendo.
-    final nuevaLista = VideosNinoService.ordenarPorOrigen(
-      ninoId: widget.ninoId,
-      catalogo: delCatalogo,
-      canalesPadre: delPadre,
-      youtubers: deYoutubers,
-    );
+    // No se rearma aquí. La galería guarda en Firestore, y de eso ya se
+    // entera `_escucharCambiosDelPadre`, que fusiona sin mover al niño.
+    // Antes había un segundo camino (`recargarVideosYoutubersSinReset`) que
+    // rebarajaba la lista entera al volver: era la mitad del "se devuelve al
+    // inicio", y además competía con el otro.
+    if (resultado == true) debugPrint('Youtubers cambiados desde la galería');
 
     if (!mounted) return;
-
-    setState(() {
-      _videos = nuevaLista;
-      if (_videos.isEmpty) {
-        indice = 0;
-        reproducirVideoBuscado = false;
-        videoBuscado = null;
-        mostrarSiguiente = false;
-        avanzando = false;
-        yaInicio = false;
-        return;
-      }
-
-      final idxActual = actualVideoId.isNotEmpty
-          ? _videos.indexWhere(
-              (v) => (v['video_id'] ?? '').toString() == actualVideoId,
-            )
-          : -1;
-
-      indice = idxActual >= 0 ? idxActual : 0;
-      reproducirVideoBuscado = false;
-      videoBuscado = null;
-      mostrarSiguiente = false;
-      avanzando = false;
-      yaInicio = true;
-    });
+    setState(() => _pausadoPorNino = false);
+    controller.play();
   }
 
   @override
   Widget build(BuildContext context) {
-    return YoutubePlayerBuilder(
-      onEnterFullScreen: () {
-        SystemChrome.setPreferredOrientations([
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-        ]);
-      },
-      onExitFullScreen: () {
-        SystemChrome.setPreferredOrientations([
-          DeviceOrientation.portraitUp,
-        ]);
-      },
-      player: YoutubePlayer(
-        controller: controller,
-        showVideoProgressIndicator: true,
-        progressIndicatorColor: AppColors.accentCyan,
-        progressColors: ProgressBarColors(
-          playedColor: AppColors.accentCyan,
-          handleColor: AppColors.accentCyan,
-          bufferedColor: const Color(0xFF334155),
-          backgroundColor: AppColors.bgCard,
-        ),
-        onEnded: (_) {
-          if (!avanzando) {
-            avanzando = true;
-            irAlSiguiente();
-          }
-        },
-        topActions: const [SizedBox.shrink()],
-        bottomActions: [
-          const CurrentPosition(),
-          ProgressBar(
-            isExpanded: true,
-            colors: ProgressBarColors(
-              playedColor: AppColors.accentCyan,
-              handleColor: AppColors.accentCyan,
-              bufferedColor: const Color(0xFF334155),
-              backgroundColor: AppColors.bgCard,
-            ),
-          ),
-          const RemainingDuration(),
-          const PlaybackSpeedButton(),
-          const FullScreenButton(),
-        ],
-      ),
-      builder: (context, player) {
-        return WillPopScope(
+    return WillPopScope(
           onWillPop: () async {
             if (mostrarBuscador) {
               cerrarBuscador();
-              return false;
-            }
-
-            if (controller.value.isFullScreen) {
-              controller.toggleFullScreenMode();
               return false;
             }
 
@@ -873,52 +888,93 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
             resizeToAvoidBottomInset: false,
             body: Stack(
               children: [
-                // ── EL FEED: SOLO MINIATURAS Y TEXTO ───────────────────
+                // ── FONDO INMERSIVO, DEBAJO DEL REPRODUCTOR ────────────
                 //
-                // Ninguna página monta el reproductor. Ver la nota larga
-                // sobre `_capaDelReproductor`.
-                NotificationListener<ScrollNotification>(
-                  onNotification: (aviso) {
-                    if (aviso is ScrollStartNotification && !_arrastrando) {
-                      setState(() => _arrastrando = true);
-                    } else if (aviso is ScrollEndNotification && _arrastrando) {
-                      setState(() => _arrastrando = false);
-                    }
-                    return false;
-                  },
-                  child: PageView.builder(
-                    controller: _paginas,
-                    scrollDirection: Axis.vertical,
-                    // Mientras el buscador está abierto el dedo del niño
-                    // escribe, no navega.
-                    physics: mostrarBuscador
-                        ? const NeverScrollableScrollPhysics()
-                        : const PageScrollPhysics(),
-                    onPageChanged: _alCambiarPagina,
-                    itemCount: _videos.isEmpty ? 1 : _videos.length,
-                    itemBuilder: (context, i) {
-                      if (_videos.isEmpty) return const SizedBox.shrink();
-                      return _PaginaDeVideo(
-                        video: _videos[i],
-                        // El contador es de la sesión, no de la página.
-                        posicion: '${i + 1}/${_videos.length}',
-                      );
-                    },
+                // Antes vivía dentro de cada página. Ahora las páginas van
+                // ENCIMA del reproductor, y un fondo pintado en ellas lo
+                // taparía. Por eso es una capa propia, la más baja, con el
+                // fondo del video que suena; al cambiar de video se funde.
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 350),
+                  child: _FondoInmersivo(
+                    key: ValueKey(videoActual['video_id']),
+                    id: (videoActual['video_id'] ?? '').toString(),
                   ),
                 ),
 
-                // ── EL REPRODUCTOR, CLAVADO ────────────────────────────
-                _capaDelReproductor(player),
+                // ── LOS DOS REPRODUCTORES, ENCIMA DEL FONDO ────────────
+                // Siempre en este orden y con su llave: nunca cambian de
+                // sitio en el árbol, aunque intercambien papeles.
+                _capaDelReproductor(0),
+                _capaDelReproductor(1),
+
+                // ── EL FEED, ENCIMA Y TRANSPARENTE ─────────────────────
+                //
+                // Va encima para que el dedo funcione en TODA la pantalla,
+                // video incluido: tocar pausa, mantener acelera, deslizar
+                // cambia. La página actual deja un hueco transparente justo
+                // donde está el video, así que no se dibuja nada sobre él.
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _alternarPausa,
+                  onLongPressStart: (_) => _cambiarVelocidad(true),
+                  onLongPressEnd: (_) => _cambiarVelocidad(false),
+                  onLongPressCancel: () {
+                    if (_rapido) _cambiarVelocidad(false);
+                  },
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (aviso) {
+                      if (aviso.depth != 0) return false;
+                      if (aviso is ScrollStartNotification && !_arrastrando) {
+                        setState(() => _arrastrando = true);
+                      } else if (aviso is ScrollEndNotification) {
+                        if (_arrastrando) setState(() => _arrastrando = false);
+                        // La página ya llegó: ahora sí se cambia de video.
+                        final asentada = _paginas.page?.round();
+                        if (asentada != null && asentada != indice) {
+                          _alCambiarPagina(asentada);
+                        }
+                      }
+                      return false;
+                    },
+                    child: PageView.builder(
+                      controller: _paginas,
+                      scrollDirection: Axis.vertical,
+                      // Mientras el buscador está abierto el dedo del niño
+                      // escribe, no navega.
+                      physics: mostrarBuscador
+                          ? const NeverScrollableScrollPhysics()
+                          : const PageScrollPhysics(),
+                      itemCount: _videos.isEmpty ? 1 : _videos.length,
+                      itemBuilder: (context, i) {
+                        if (_videos.isEmpty) return const SizedBox.shrink();
+                        return _PaginaDeVideo(
+                          video: _videos[i],
+                          // El contador es de la sesión, no de la página.
+                          posicion: '${i + 1}/${_videos.length}',
+                          // La página actual cuando ya suena, y la
+                          // siguiente cuando la reserva ya tiene su primer
+                          // cuadro: así al deslizar entra el video, no la
+                          // miniatura.
+                          dejarVerVideo: (i == indice && _videoVisible) ||
+                              (i == _indiceReserva && _reservaLista),
+                          pausado: i == indice && _pausadoPorNino,
+                        );
+                      },
+                    ),
+                  ),
+                ),
+
+                if (_rapido) const _AvisoRapido(),
 
                 if (indice == 0 && !mostrarBuscador && !_arrastrando)
                   const _PistaDeslizar(),
 
                 if (!mostrarBuscador)
-                  _RielAcciones(
-                    onVolver: volverAtras,
-                    onCanales: abrirCanales,
+                  _BarraSuperior(
+                    onSalir: volverAtras,
+                    onCanales: _youtubersHabilitados ? abrirCanales : null,
                     onBuscar: abrirBuscador,
-                    onSaltar: saltarVideoManualmente,
                     buscandoDestacado: reproducirVideoBuscado,
                   ),
 
@@ -934,8 +990,6 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
             ),
           ),
         );
-      },
-    );
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -955,49 +1009,91 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   // seguiría recreándose en cada deslizamiento, con su coste y sus fallos
   // intermitentes.
   //
-  // Ahora el reproductor se monta UNA vez, en una capa fija encima del
+  // Ahora el reproductor se monta UNA vez, en una capa fija DEBAJO del
   // feed, y nunca cambia de sitio en el árbol. Las páginas solo llevan
-  // miniatura y texto.
+  // miniatura y texto, y la actual deja su hueco transparente.
   //
-  // ── CÓMO ENCAJA CON LO QUE HAY DEBAJO ────────────────────────────────
+  // ── CÓMO ENCAJA CON LO QUE HAY ENCIMA ────────────────────────────────
   //
   // Esta capa repite la MISMA columna que las páginas —16:9, un hueco de
   // 16 px y un bloque de información de altura fija— pero con el bloque
-  // vacío. Al ser idénticas geométricamente, el reproductor cae justo sobre
-  // la miniatura de la página actual, al píxel.
+  // vacío. Al ser idénticas geométricamente, el reproductor cae justo bajo
+  // el hueco de la página actual, al píxel.
   //
   // De ahí que `_kAlturaInfo` sea una constante y no el alto natural del
   // texto: si el bloque creciera con títulos largos, el video se movería
   // de una página a otra y el reproductor dejaría de coincidir.
   //
-  // Mientras el dedo arrastra se oculta y se ve la miniatura. Así el video
-  // no se queda clavado en el centro mientras el resto se desliza, que es
-  // lo que delataría el truco.
+  // ── SE DESPLAZA CON EL DEDO ──────────────────────────────────────────
+  //
+  // Antes se desvanecía al empezar a arrastrar y se veía la miniatura: el
+  // video "se apagaba" en cuanto el niño lo tocaba. Ahora la capa se mueve
+  // lo mismo que la página (`(indice - page) * alto`), así que el video sube
+  // con el dedo SIN dejar de sonar, como en TikTok. Es solo un `Transform`:
+  // el reproductor no se reconstruye, y el WebView sigue siendo el mismo.
   // ═══════════════════════════════════════════════════════════════════════
   bool _arrastrando = false;
 
-  Widget _capaDelReproductor(Widget player) {
+  Widget _capaDelReproductor(int slot) {
+    final c = _ctrls[slot];
+    // Los toques los recibe el feed, que está encima. Esto es solo para que
+    // el WebView no intente quedarse con ninguno.
     return IgnorePointer(
-      // Mientras se arrastra no debe robarle los gestos al PageView.
-      ignoring: _arrastrando,
-      child: AnimatedOpacity(
-        opacity: _arrastrando ? 0 : 1,
-        duration: const Duration(milliseconds: 120),
-        child: SafeArea(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(right: _kFranjaRiel),
-                child: AspectRatio(
+      key: ValueKey('reproductor_$slot'),
+      child: LayoutBuilder(
+        builder: (context, caja) => AnimatedBuilder(
+          animation: _paginas,
+          builder: (context, hijo) {
+            final pagina = _paginas.hasClients
+                ? (_paginas.page ?? indice.toDouble())
+                : indice.toDouble();
+            // Cada uno se pega a SU página: el activo a la actual, la
+            // reserva a la siguiente. Sin página, fuera de la pantalla.
+            final suPagina = slot == _activo ? indice : _indiceReserva;
+            final dy = suPagina == null
+                ? caja.maxHeight * 2
+                : (suPagina - pagina) * caja.maxHeight;
+            return Transform.translate(offset: Offset(0, dy), child: hijo);
+          },
+          child: SafeArea(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AspectRatio(
                   aspectRatio: 16 / 9,
-                  child: Material(color: Colors.black, child: player),
+                  // La sombra despega el video del fondo desenfocado. Va en
+                  // esta capa, detrás del reproductor: en la página quedaría
+                  // pintada encima del video.
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.55),
+                          blurRadius: 28,
+                          spreadRadius: 2,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.black,
+                      child: YoutubePlayer(controller: c),
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              // El mismo hueco que ocupa la información en las páginas.
-              const SizedBox(height: _kAlturaInfo),
-            ],
+                // Los mismos 16 px que separan el video del texto en las
+                // páginas: la barra vive dentro de ese hueco, sin moverlo.
+                SizedBox(
+                  height: 16,
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: _BarraProgreso(controller: c),
+                  ),
+                ),
+                // El mismo hueco que ocupa la información en las páginas.
+                const SizedBox(height: _kAlturaInfo),
+              ],
+            ),
           ),
         ),
       ),
@@ -1014,37 +1110,26 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
 /// miniatura de debajo.
 const double _kAlturaInfo = 148;
 
-/// El ancho que se le reserva al riel de acciones a la derecha.
+/// Una página del feed: hueco del video, título, canal y chips.
 ///
-/// ── POR QUÉ EL VIDEO NO LLEGA AL BORDE DERECHO ───────────────────────────
-///
-/// El riel flota encima del feed, y el reproductor de YouTube pone sus
-/// propios controles —velocidad y pantalla completa— en el extremo derecho
-/// de su barra inferior. Justo debajo del riel.
-///
-/// El resultado era que tocar "pantalla completa" abría "Canales": los dos
-/// botones ocupaban el mismo sitio y el riel, al estar encima en el Stack,
-/// se quedaba con el toque.
-///
-/// Se podría haber movido el riel más abajo, pero eso depende de la altura
-/// de cada teléfono y en una pantalla corta volvería a pisarlo. Reservarle
-/// una franja propia no depende de nada: el video termina donde el riel
-/// empieza, y no hay forma de que se solapen.
-///
-/// Lo paga el ancho del video. A cambio, los controles de YouTube quedan
-/// enteros y alcanzables, que es lo que exige su reproductor incrustado.
-const double _kFranjaRiel = 76;
-
-/// Una página del feed: miniatura, título, canal y chips.
-///
-/// Nunca monta el reproductor — ver la nota de `_capaDelReproductor`. La
-/// miniatura es lo que se ve mientras el dedo arrastra, y lo que queda
-/// debajo del reproductor cuando la página se asienta.
+/// Nunca monta el reproductor — ver la nota de `_capaDelReproductor`. Su
+/// fondo es transparente porque el reproductor está DEBAJO: un fondo pintado
+/// lo taparía. El desenfocado es `_FondoInmersivo`, la capa más baja.
 class _PaginaDeVideo extends StatelessWidget {
   final Map<String, dynamic> video;
   final String posicion;
 
-  const _PaginaDeVideo({required this.video, required this.posicion});
+  /// Es la página que suena y el video ya arrancó: el hueco se deja vacío
+  /// para que se vea el reproductor. Si no, va la miniatura.
+  final bool dejarVerVideo;
+  final bool pausado;
+
+  const _PaginaDeVideo({
+    required this.video,
+    required this.posicion,
+    required this.dejarVerVideo,
+    required this.pausado,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1053,134 +1138,112 @@ class _PaginaDeVideo extends StatelessWidget {
     final canal = (video['canal'] ?? '').toString();
     final categoria = (video['categoria'] ?? '').toString();
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // ── FONDO INMERSIVO ────────────────────────────────────────────
-        //
-        // La misma miniatura, ampliada hasta llenar la pantalla y
-        // desenfocada. Antes aquí solo había negro: el video quedaba como un
-        // recuadro flotando en un vacío, igual en todos los videos.
-        //
-        // Tres cosas lo hacen barato:
-        //
-        //  · Es **la misma URL** que la miniatura de abajo, así que Flutter
-        //    la descarga y decodifica UNA vez y la reutiliza de su caché de
-        //    imágenes. El fondo no cuesta ni una petición más.
-        //  · `hqdefault` son 480×360. Ampliarla es trabajo de GPU, no de
-        //    memoria, y el desenfoque tapa justamente la falta de detalle:
-        //    una imagen pequeña es lo IDEAL para esto.
-        //  · `ImageFiltered` desenfoca solo esta imagen. `BackdropFilter`
-        //    habría tenido que muestrear todo lo que hay debajo en cada
-        //    cuadro del deslizamiento.
-        _FondoInmersivo(id: id),
-
-        SafeArea(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              // El mismo margen que la capa del reproductor. Si no, la
-              // miniatura y el video dejarían de coincidir.
-              Padding(
-                padding: const EdgeInsets.only(right: _kFranjaRiel),
-                child: AspectRatio(
-                  aspectRatio: 16 / 9,
+    return SafeArea(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Se funde en vez de desaparecer: el video "aparece" debajo de
+                // su propia miniatura, que es la transición que no se nota.
+                AnimatedOpacity(
+                  opacity: dejarVerVideo ? 0 : 1,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOut,
                   child: id.isEmpty
                       ? Container(color: AppColors.bgCard)
-                      : DecoratedBox(
-                          // El video flota sobre el fondo desenfocado; sin
-                          // una sombra que lo despegue, sus bordes se
-                          // confunden con el propio fondo.
-                          decoration: BoxDecoration(
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.55),
-                                blurRadius: 28,
-                                spreadRadius: 2,
-                                offset: const Offset(0, 10),
-                              ),
-                            ],
-                          ),
-                          child: Image.network(
-                            'https://img.youtube.com/vi/$id/hqdefault.jpg',
-                            fit: BoxFit.cover,
-                            // Sin esto, al reconstruirse la página la imagen
-                            // parpadea a vacío antes de volver a pintarse.
-                            gaplessPlayback: true,
-                            errorBuilder: (_, _, _) =>
-                                Container(color: AppColors.bgCard),
-                          ),
+                      : Image.network(
+                          'https://img.youtube.com/vi/$id/hqdefault.jpg',
+                          fit: BoxFit.cover,
+                          // Sin esto, al reconstruirse la página la imagen
+                          // parpadea a vacío antes de volver a pintarse.
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) =>
+                              Container(color: AppColors.bgCard),
                         ),
                 ),
-              ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: _kAlturaInfo,
-              width: double.infinity,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 86, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      titulo,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.poppins(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        height: 1.35,
-                      ),
+                // Solo mientras está en pausa, como en TikTok: le dice al
+                // niño por qué el video se quedó quieto.
+                if (pausado)
+                  Center(
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      size: 72,
+                      color: Colors.white.withOpacity(0.85),
                     ),
-                    if (canal.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.play_circle_outline_rounded,
-                            color: Colors.white54,
-                            size: 14,
-                          ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              canal,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.poppins(
-                                color: Colors.white54,
-                                fontSize: 12,
-                              ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: _kAlturaInfo,
+            width: double.infinity,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    titulo,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.poppins(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35,
+                    ),
+                  ),
+                  if (canal.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.play_circle_outline_rounded,
+                          color: Colors.white54,
+                          size: 14,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            canal,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              color: Colors.white54,
+                              fontSize: 12,
                             ),
                           ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        if (categoria.isNotEmpty)
-                          ChipWidget(
-                            label: categoria,
-                            color: AppColors.accentCyan,
-                          ),
-                        ChipWidget(
-                          label: posicion,
-                          color: AppColors.textMuted,
                         ),
                       ],
                     ),
                   ],
-                ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (categoria.isNotEmpty)
+                        ChipWidget(
+                          label: categoria,
+                          color: AppColors.accentCyan,
+                        ),
+                      ChipWidget(
+                        label: posicion,
+                        color: AppColors.textMuted,
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1194,7 +1257,7 @@ class _PaginaDeVideo extends StatelessWidget {
 class _FondoInmersivo extends StatelessWidget {
   final String id;
 
-  const _FondoInmersivo({required this.id});
+  const _FondoInmersivo({super.key, required this.id});
 
   @override
   Widget build(BuildContext context) {
@@ -1243,18 +1306,54 @@ class _FondoInmersivo extends StatelessWidget {
   }
 }
 
-class _RielAcciones extends StatelessWidget {
-  final VoidCallback onVolver;
-  final VoidCallback onCanales;
+/// La barra fina de progreso bajo el video.
+///
+/// El paquete la esconde junto con los controles (`hideControls`), así que
+/// se dibuja aquí. Solo esta barrita se repinta con cada tic de posición, no
+/// la pantalla.
+class _BarraProgreso extends StatelessWidget {
+  final YoutubePlayerController controller;
+
+  const _BarraProgreso({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<YoutubePlayerValue>(
+      valueListenable: controller,
+      builder: (_, v, __) {
+        final total = controller.metadata.duration.inMilliseconds;
+        final avance = total > 0
+            ? (v.position.inMilliseconds / total).clamp(0.0, 1.0)
+            : 0.0;
+        return LinearProgressIndicator(
+          value: avance,
+          minHeight: 3,
+          backgroundColor: Colors.white.withOpacity(0.14),
+          valueColor: const AlwaysStoppedAnimation(AppColors.accentCyan),
+        );
+      },
+    );
+  }
+}
+
+/// Salir, Canales y Buscar, arriba y en fila.
+///
+/// Antes eran un riel a la derecha, y ese riel le quitaba 76 px de ancho al
+/// video (si no, tapaba los botones de YouTube). Arriba no se cruzan con el
+/// video, que ahora ocupa todo el ancho.
+///
+/// [onCanales] nulo = el padre apagó los youtubers de este niño: el botón no
+/// se dibuja, pero su sitio se guarda para que Buscar no se corra al centro.
+class _BarraSuperior extends StatelessWidget {
+  final VoidCallback onSalir;
+  final VoidCallback? onCanales;
   final VoidCallback onBuscar;
-  final VoidCallback onSaltar;
   final bool buscandoDestacado;
 
-  const _RielAcciones({
-    required this.onVolver,
+  const _BarraSuperior({
+    required this.onSalir,
     required this.onCanales,
     required this.onBuscar,
-    required this.onSaltar,
     required this.buscandoDestacado,
   });
 
@@ -1262,40 +1361,31 @@ class _RielAcciones extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       child: Align(
-        alignment: Alignment.centerRight,
-        // Acotado a su franja: si una etiqueta fuera más ancha que el
-        // círculo, el riel se ensancharía y volvería a invadir el video.
-        child: SizedBox(
-          width: _kFranjaRiel,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _IconoRiel(
+              _BotonCircular(
+                icono: Icons.close_rounded,
+                etiqueta: 'Salir',
+                onTap: onSalir,
+              ),
+              if (onCanales != null)
+                _BotonCircular(
+                  icono: Icons.grid_view_rounded,
+                  etiqueta: 'Canales',
+                  onTap: onCanales!,
+                )
+              else
+                const SizedBox(width: 46),
+              _BotonCircular(
                 icono: Icons.search_rounded,
                 etiqueta: 'Buscar',
                 onTap: onBuscar,
                 destacado: buscandoDestacado,
-              ),
-              const SizedBox(height: 16),
-              _IconoRiel(
-                icono: Icons.grid_view_rounded,
-                etiqueta: 'Canales',
-                onTap: onCanales,
-              ),
-              const SizedBox(height: 16),
-              // La salida de emergencia cuando un video no arranca. Se
-              // conserva aunque ahora se pueda deslizar: un niño pequeño
-              // que ve la pantalla trabada busca un botón, no un gesto.
-              _IconoRiel(
-                icono: Icons.skip_next_rounded,
-                etiqueta: 'Saltar',
-                onTap: onSaltar,
-              ),
-              const SizedBox(height: 16),
-              _IconoRiel(
-                icono: Icons.close_rounded,
-                etiqueta: 'Salir',
-                onTap: onVolver,
               ),
             ],
           ),
@@ -1305,13 +1395,13 @@ class _RielAcciones extends StatelessWidget {
   }
 }
 
-class _IconoRiel extends StatelessWidget {
+class _BotonCircular extends StatelessWidget {
   final IconData icono;
   final String etiqueta;
   final VoidCallback onTap;
   final bool destacado;
 
-  const _IconoRiel({
+  const _BotonCircular({
     required this.icono,
     required this.etiqueta,
     required this.onTap,
@@ -1331,7 +1421,7 @@ class _IconoRiel extends StatelessWidget {
             height: 46,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: Colors.black.withOpacity(0.45),
+              color: Colors.white.withOpacity(0.12),
               border: Border.all(
                 color: destacado
                     ? AppColors.accentViolet
@@ -1350,7 +1440,6 @@ class _IconoRiel extends StatelessWidget {
             etiqueta,
             textAlign: TextAlign.center,
             maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: GoogleFonts.poppins(
               color: Colors.white70,
               fontSize: 10,
@@ -1358,6 +1447,48 @@ class _IconoRiel extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "2x" mientras el niño mantiene el dedo apretado.
+class _AvisoRapido extends StatelessWidget {
+  const _AvisoRapido();
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 84),
+          child: IgnorePointer(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.55),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.fast_forward_rounded,
+                      color: Colors.white, size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    '2x',
+                    style: GoogleFonts.poppins(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

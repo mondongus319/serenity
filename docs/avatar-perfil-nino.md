@@ -80,3 +80,18 @@ cuantización FASTOCTREE a 96 colores). Cinco de las seis traían **esquinas neg
 opacas**, que se habrían visto como un cuadrado dentro del círculo: se les aplicó
 una máscara circular con el borde suavizado. Por eso `AvatarNino` mantiene el
 degradado detrás del dibujo — sin fondo se vería el dentado contra la tarjeta.
+
+## La foto del padre (14 de octubre de 2026)
+
+El padre también elige foto, desde **Mi Perfil**. Se reutiliza todo lo de
+arriba: `AvatarNino` la pinta y `SelectorAvatar.mostrar()` la ofrece, con
+`opciones: CatalogoAvatares.padres` y su propio subtítulo.
+
+- Catálogo aparte (`papa`, `mama`): el selector del niño no le ofrece ser
+  "papá". `porId()` busca en las dos listas, así un solo widget pinta todo.
+- Se guarda en `padres/{uid}.avatar`. `FirestoreService.cambiarAvatarPadre()`
+  valida contra `CatalogoAvatares.padres` antes de escribir.
+- No hace falta tocar las reglas: el padre ya puede actualizar su propio
+  documento mientras no toque los campos del plan.
+- Las imágenes originales (1254×1254 WebP con esquinas negras) se pasaron por
+  el mismo tratamiento: 384×384, máscara circular, 96 colores, ~17 KB cada una.

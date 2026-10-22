@@ -1,6 +1,12 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import '../../servicces/firestore_service.dart';
 import '../../servicces/videos_nino_service.dart';
+import '../../utils/app_colors.dart';
 import '../../widgets/parent/videos_preview_body.dart';
 import '../child/youtube_player_screen.dart';
 
@@ -45,7 +51,20 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
     _cargar();
   }
 
+  @override
+  void dispose() {
+    // Lo que quede pendiente se manda igual: el SDK de Firestore encola la
+    // escritura aunque la pantalla ya no exista.
+    if (_guardado != null) _guardar();
+    super.dispose();
+  }
+
   Future<void> _cargar() async {
+    // Primero lo pendiente: si no, la recarga traería la lista de antes del
+    // último cambio y lo desharía en pantalla.
+    if (_guardado != null) await _guardar();
+    if (!mounted) return;
+
     setState(() {
       _cargando = true;
       _error = null;
@@ -76,6 +95,143 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // LA EDICIÓN DEL PADRE: QUÉ SALE PRIMERO Y QUÉ SE QUITA
+  //
+  // Cada cambio se pinta al instante y se GUARDA un rato después. No es
+  // pereza: el teléfono del niño escucha estos dos campos y rearma su lista
+  // con cada cambio, y rearmarla consulta la API de YouTube por cada canal
+  // que agregó el padre. Un padre que reordena diez videos seguidos
+  // provocaría diez recargas; así provoca una.
+  // ═══════════════════════════════════════════════════════════════════════
+  static const Duration _esperaGuardado = Duration(milliseconds: 1200);
+  Timer? _guardado;
+
+  static String _id(Map<String, dynamic> v) => (v['video_id'] ?? '').toString();
+
+  void _editar(VideosDelNino nuevos) {
+    setState(() => _datos = nuevos);
+    _guardado?.cancel();
+    _guardado = Timer(_esperaGuardado, _guardar);
+  }
+
+  Future<void> _guardar() async {
+    _guardado?.cancel();
+    _guardado = null;
+    final d = _datos;
+    if (d == null) return;
+    try {
+      await FirestoreService.guardarEdicionLista(
+        ninoId: widget.ninoId,
+        fijados: d.fijados,
+        ocultos: d.ocultos,
+      );
+    } catch (e) {
+      debugPrint('guardarEdicionLista error: $e');
+      _avisar('No pudimos guardar tus cambios. Revisa tu conexión.');
+    }
+  }
+
+  void _fijar(Map<String, dynamic> v) {
+    final d = _datos;
+    if (d == null) return;
+    final id = _id(v);
+    HapticFeedback.selectionClick();
+    // Arriba del todo: "que salga de primero" es literal. Desde ahí el
+    // padre lo puede arrastrar si lo quiere segundo o tercero.
+    _editar(d.conEdicion(fijados: [id, ...d.fijados.where((f) => f != id)]));
+    _avisar('Saldrá de primero');
+  }
+
+  void _restablecerOrden() {
+    final d = _datos;
+    if (d == null || d.fijados.isEmpty) return;
+    final antes = d.fijados;
+    HapticFeedback.selectionClick();
+    _editar(d.conEdicion(fijados: const []));
+    _avisar(
+      'La lista volvió al orden automático',
+      accion: SnackBarAction(
+        label: 'Deshacer',
+        textColor: AppColors.accentCyan,
+        onPressed: () {
+          final ahora = _datos;
+          if (ahora == null || !mounted) return;
+          _editar(ahora.conEdicion(fijados: antes));
+        },
+      ),
+    );
+  }
+
+  void _reordenarFijados(List<String> nuevos) {
+    final d = _datos;
+    if (d == null) return;
+    _editar(d.conEdicion(fijados: nuevos));
+  }
+
+  void _quitar(Map<String, dynamic> v) {
+    final d = _datos;
+    if (d == null) return;
+    final id = _id(v);
+    final eraFijadoEn = d.fijados.indexOf(id);
+    HapticFeedback.mediumImpact();
+    _editar(d.conEdicion(
+      ocultos: {...d.ocultos, id},
+      fijados: d.fijados.where((f) => f != id).toList(),
+    ));
+    _avisar(
+      'Video quitado',
+      accion: SnackBarAction(
+        label: 'Deshacer',
+        textColor: AppColors.accentCyan,
+        // Deshace SOLO esto, sobre el estado de ese momento: si el padre
+        // hizo otros cambios mientras tanto, no se pierden.
+        onPressed: () {
+          final ahora = _datos;
+          if (ahora == null || !mounted) return;
+          final fijados = [...ahora.fijados];
+          if (eraFijadoEn >= 0) {
+            fijados.insert(eraFijadoEn.clamp(0, fijados.length), id);
+          }
+          _editar(ahora.conEdicion(
+            ocultos: {...ahora.ocultos}..remove(id),
+            fijados: fijados,
+          ));
+        },
+      ),
+    );
+  }
+
+  void _restaurar(Map<String, dynamic> v) {
+    final d = _datos;
+    if (d == null) return;
+    HapticFeedback.selectionClick();
+    _editar(d.conEdicion(ocultos: {...d.ocultos}..remove(_id(v))));
+    _avisar('Video devuelto a la lista');
+  }
+
+  void _avisar(String texto, {SnackBarAction? accion}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.bgCard,
+          duration: Duration(seconds: accion == null ? 2 : 4),
+          action: accion,
+          content: Text(
+            texto,
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPearl,
+            ),
+          ),
+        ),
+      );
+  }
+
   void _abrirVideo(Map<String, dynamic> video) {
     final videoId = (video['video_id'] ?? '').toString();
     if (videoId.isEmpty) return;
@@ -102,6 +258,11 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
       onVolver: () => Navigator.pop(context),
       onAbrirVideo: _abrirVideo,
       onRecargar: _cargar,
+      onFijar: _fijar,
+      onRestablecerOrden: _restablecerOrden,
+      onReordenarFijados: _reordenarFijados,
+      onQuitar: _quitar,
+      onRestaurar: _restaurar,
     );
   }
 }

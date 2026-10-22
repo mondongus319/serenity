@@ -6,6 +6,7 @@ import 'password_nino_card.dart';
 import '../common/avatar_nino.dart';
 import 'ubicacion_card.dart';
 import 'uso_semanal_card.dart';
+import 'youtubers_nino_card.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
@@ -63,6 +64,11 @@ class ChildDetailBody extends StatelessWidget {
                           ninoId: ninoId,
                           nombreNino: nombreNino,
                           onYoutube: onYoutube,
+                        ),
+                        const SizedBox(height: 18),
+                        YoutubersNinoCard(
+                          ninoId: ninoId,
+                          nombreNino: nombreNino,
                         ),
                         const SizedBox(height: 18),
                         // ✅ Contador de tiempo. Se muestra siempre: si el

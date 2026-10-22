@@ -177,6 +177,9 @@ class SelectorAvatar {
     required BuildContext context,
     required String nombreNino,
     String? avatarActual,
+    // El padre usa la misma hoja con su propio catálogo y sus textos.
+    List<Avatar> opciones = CatalogoAvatares.todos,
+    String subtitulo = 'Así te verán tus papás también',
   }) {
     return showModalBottomSheet<String>(
       context: context,
@@ -186,6 +189,8 @@ class SelectorAvatar {
       builder: (ctx) => _HojaAvatares(
         nombreNino: nombreNino,
         avatarActual: avatarActual,
+        opciones: opciones,
+        subtitulo: subtitulo,
       ),
     );
   }
@@ -194,8 +199,15 @@ class SelectorAvatar {
 class _HojaAvatares extends StatelessWidget {
   final String nombreNino;
   final String? avatarActual;
+  final List<Avatar> opciones;
+  final String subtitulo;
 
-  const _HojaAvatares({required this.nombreNino, this.avatarActual});
+  const _HojaAvatares({
+    required this.nombreNino,
+    this.avatarActual,
+    required this.opciones,
+    required this.subtitulo,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -246,7 +258,7 @@ class _HojaAvatares extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                'Así te verán tus papás también',
+                subtitulo,
                 textAlign: TextAlign.center,
                 style: GoogleFonts.poppins(
                   fontSize: 12.5,
@@ -262,7 +274,7 @@ class _HojaAvatares extends StatelessWidget {
                 crossAxisSpacing: 14,
                 childAspectRatio: 0.82,
                 children: [
-                  for (final a in CatalogoAvatares.todos)
+                  for (final a in opciones)
                     _Opcion(
                       avatar: a,
                       elegido: a.id == avatarActual,

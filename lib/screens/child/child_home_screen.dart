@@ -4,7 +4,6 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../servicces/firestore_service.dart';
 import '../../servicces/location_service.dart';
@@ -314,10 +313,12 @@ class _ChildHomeScreenState extends State<ChildHomeScreen> {
     );
   }
 
+  // Se muestra CADA VEZ que se entra al perfil, no solo la primera.
+  //
+  // Justo después sale el aviso de Android para fijar la pantalla, y ese sí
+  // aparece siempre. Sin el nuestro delante, el niño (o el padre) se topaba
+  // con un mensaje del sistema sin saber por qué ni qué responder.
   Future<void> _mostrarOnboardingSiNecesario() async {
-    final prefs = await SharedPreferences.getInstance();
-    final yaVio = prefs.getBool('kiosk_onboarding_visto') ?? false;
-    if (yaVio) return;
     if (!mounted) return;
 
     await showDialog(
@@ -372,7 +373,7 @@ class _ChildHomeScreenState extends State<ChildHomeScreen> {
             ),
             const SizedBox(height: 16),
             Text(
-              'Solo necesitas confirmar esto una vez.',
+              'Android te pedirá confirmarlo a continuación.',
               style: GoogleFonts.poppins(
                 color: AppColors.textMuted,
                 fontSize: 12,
@@ -407,8 +408,6 @@ class _ChildHomeScreenState extends State<ChildHomeScreen> {
         ],
       ),
     );
-
-    await prefs.setBool('kiosk_onboarding_visto', true);
   }
 
   Future<void> _desactivarKiosk() async {
@@ -429,7 +428,6 @@ class _ChildHomeScreenState extends State<ChildHomeScreen> {
 
   Future<void> _guardarTiempo() async {
     _stopwatch.stop();
-    final segundos = _stopwatch.elapsed.inSeconds;
 
     // Antes de reiniciar el cronómetro hay que mandar lo que falte del
     // reporte de uso: después del reset, `elapsed` vuelve a cero y esos
@@ -438,16 +436,10 @@ class _ChildHomeScreenState extends State<ChildHomeScreen> {
 
     _stopwatch.reset();
     _segundosReportados = 0;
-    if (segundos <= 0) return;
-    try {
-      await FirestoreService.registrarTiempoUso(
-        idUsuario: widget.ninoId,
-        tipo: 'nino',
-        duracionSegundos: segundos,
-      );
-    } catch (e) {
-      debugPrint('guardarTiempo error: $e');
-    }
+    // Ya no se escribe en `tiempo_uso` (auditoría B-2): nadie la lee —el
+    // reporte usa `uso_diario`, que ya se actualizó arriba— y su regla
+    // dejaba escribir cualquier cosa a cualquiera. Ahora solo admite el uid
+    // propio, y aquí se escribía el id del perfil.
   }
 
   // ── REPORTE DE USO (para el reporte semanal del padre) ───────────────────
@@ -687,6 +679,16 @@ class _ChildHomeScreenState extends State<ChildHomeScreen> {
         await _expulsar(
           'Este perfil ya no está disponible',
           'Te sacamos de aquí sin pedirte la contraseña.',
+        );
+        return;
+      }
+      // El servidor cortó tras 10 fallos (auditoría A-2): no es la red.
+      if (fallo is DemasiadosIntentos) {
+        await _mostrarDialogoMensaje(
+          icono: Icons.lock_clock_rounded,
+          colorIcono: Colors.orangeAccent,
+          titulo: 'Demasiados intentos',
+          mensaje: 'Espera unos minutos y vuelve a probar.',
         );
         return;
       }

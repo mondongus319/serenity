@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'firestore_service.dart';
 import 'youtube_service.dart';
@@ -55,6 +57,14 @@ class VideosDelNino {
   /// al padre le saltarían todos los videos de sitio por borrar uno.
   final Set<String> ocultos;
 
+  /// Palabras que el padre no quiere en los títulos (`palabras_bloqueadas`).
+  /// Igual que [ocultos], se aplican al ordenar, no al traer.
+  final List<String> palabrasBloqueadas;
+
+  /// Videos que el filtro de palabras atrapó pero el padre decidió dejar
+  /// (`videos_permitidos`). Ganan al filtro.
+  final Set<String> permitidos;
+
   const VideosDelNino({
     required this.catalogo,
     required this.youtubers,
@@ -64,11 +74,17 @@ class VideosDelNino {
     this.ninoId = '',
     this.fijados = const [],
     this.ocultos = const {},
+    this.palabrasBloqueadas = const [],
+    this.permitidos = const {},
   });
 
   /// La misma lista con otra edición del padre. Un objeto nuevo a propósito:
   /// la vista previa memoriza el orden por identidad.
-  VideosDelNino conEdicion({List<String>? fijados, Set<String>? ocultos}) =>
+  VideosDelNino conEdicion({
+    List<String>? fijados,
+    Set<String>? ocultos,
+    Set<String>? permitidos,
+  }) =>
       VideosDelNino(
         catalogo: catalogo,
         youtubers: youtubers,
@@ -78,7 +94,26 @@ class VideosDelNino {
         ninoId: ninoId,
         fijados: fijados ?? this.fijados,
         ocultos: ocultos ?? this.ocultos,
+        palabrasBloqueadas: palabrasBloqueadas,
+        permitidos: permitidos ?? this.permitidos,
       );
+
+  /// La palabra que saca a este video de la lista, o `null` si no la hay
+  /// (o si el padre lo dejó pasar).
+  String? palabraQueLoFiltra(Map<String, dynamic> v) {
+    if (palabrasBloqueadas.isEmpty) return null;
+    if (permitidos.contains((v['video_id'] ?? '').toString())) return null;
+    return VideosNinoService.palabraQueBloquea(
+        (v['titulo'] ?? '').toString(), palabrasBloqueadas);
+  }
+
+  /// Los que el filtro de palabras sacó (y el padre no quitó a mano), para
+  /// que pueda revisarlos y devolver los que sí quiere.
+  List<Map<String, dynamic>> get filtrados => todos
+      .where((v) =>
+          !ocultos.contains((v['video_id'] ?? '').toString()) &&
+          palabraQueLoFiltra(v) != null)
+      .toList();
 
   /// El catálogo y los canales del padre van juntos: ambos son contenido
   /// "de categoría", frente a los youtubers que el padre eligió a dedo.
@@ -95,7 +130,7 @@ class VideosDelNino {
       .toList();
 
   /// Los que de verdad verá el niño.
-  int get total => todos.length - quitados.length;
+  int get total => todos.length - quitados.length - filtrados.length;
 
   bool get vacio => total == 0;
 }
@@ -111,11 +146,15 @@ class VideosNinoService {
   /// [incluirCanalesPropios] permite saltarse los canales que agregó el
   /// padre. Esa parte es la única que **consume cuota de la API de YouTube**,
   /// porque hay que preguntarle a YouTube qué videos tiene cada canal.
+  ///
+  /// [forzar] se salta la lista guardada del día (ver "LA LISTA DEL DÍA").
+  /// Es el botón de recargar de la vista previa del padre.
   static Future<VideosDelNino> obtener({
     required String ninoId,
     required String padreId,
     bool incluirCanalesPropios = true,
     int maxVideosPorCanalPropio = 100,
+    bool forzar = false,
     void Function(String mensaje)? onProgreso,
   }) async {
     void avisar(String m) => onProgreso?.call(m);
@@ -158,6 +197,79 @@ class VideosNinoService {
         .where((id) => id.isNotEmpty)
         .toSet();
 
+    // ═════════════════════════════════════════════════════════════════════
+    // LA LISTA DEL DÍA, GUARDADA EN EL TELÉFONO
+    //
+    // Armar la lista era el gasto grande de toda la app: cada video del
+    // catálogo es una lectura de Firestore (~210 por categoría, medido el
+    // 23-10-2026), y la lista se rearmaba entera al entrar a los videos, al
+    // abrir la vista previa del padre y con cada cambio que llegaba mientras
+    // el niño veía. Un niño con 4 categorías costaba ~850 lecturas cada vez.
+    //
+    // Pero QUÉ videos le tocan solo depende de cosas que cambian poco: el
+    // día (el catálogo se rehace cada mañana), su edad, sus categorías, sus
+    // youtubers y los canales de su padre. Se arma una llave con eso y, si es
+    // la misma de la última vez, se usa la lista guardada en el teléfono.
+    //
+    // Lo que NO entra en la llave, a propósito: el orden y los videos que el
+    // padre quitó (`videos_fijados`, `videos_ocultos`). No cambian QUÉ videos
+    // hay, solo cómo se presentan, y se aplican siempre encima con lo que
+    // trae el perfil ahora mismo. Por eso el padre puede reordenar o quitar
+    // sin que el niño vuelva a bajarse el catálogo.
+    //
+    // Saber la llave cuesta ~5 lecturas (perfil, plan, canales). Es lo que
+    // se paga en vez de ~850.
+    // ═════════════════════════════════════════════════════════════════════
+
+    // Se cuenta cualquier fallo: una lista a la que le faltó algo (un canal
+    // caído, una categoría que no cargó) no se guarda, o el niño la tendría
+    // incompleta el día entero.
+    var completa = true;
+    void alFallar() => completa = false;
+
+    final idsYoutubers = await _idsYoutubers(ninoId, alFallar);
+    final canales = incluirCanalesPropios
+        ? await _canalesDelNino(
+            padreId: padreId,
+            ninoId: ninoId,
+            categoriasIds: categoriasIds,
+            alFallar: alFallar,
+          )
+        : const <Map<String, dynamic>>[];
+
+    final clave = claveDeCache(
+      dia: DateTime.now(),
+      rangoEdad: rangoEdad,
+      categorias: categoriasIds,
+      youtubers: idsYoutubers,
+      canales: canales.map(
+        (c) => '${c['channel_url'] ?? ''}#${c['nombre_canal'] ?? ''}',
+      ),
+      maxVideosPorCanal: maxVideosPorCanalPropio,
+    );
+    final fijados = idsDe(datoNino?['videos_fijados']);
+    final ocultos = idsDe(datoNino?['videos_ocultos']).toSet();
+    final palabras = idsDe(datoNino?['palabras_bloqueadas']);
+    final permitidos = idsDe(datoNino?['videos_permitidos']).toSet();
+
+    if (!forzar && completa) {
+      final guardada = await CacheListaVideos.leer(ninoId, clave);
+      if (guardada != null) {
+        return VideosDelNino(
+          catalogo: guardada.catalogo,
+          youtubers: guardada.youtubers,
+          canalesPadre: guardada.canalesPadre,
+          rangoEdad: rangoEdad,
+          categorias: categorias,
+          ninoId: ninoId,
+          fijados: fijados,
+          ocultos: ocultos,
+          palabrasBloqueadas: palabras,
+          permitidos: permitidos,
+        );
+      }
+    }
+
     // ── 3, 4 y 5: LOS TRES ORÍGENES A LA VEZ ────────────────────────────
     //
     // Antes esto eran tres bloques encadenados: primero el catálogo, luego
@@ -174,17 +286,17 @@ class VideosNinoService {
     // el más lento, no la suma.
     avisar('Buscando tus videos...');
 
-    final futuroCatalogo =
-        _traerCatalogo(categorias: categorias, rangoEdad: rangoEdad);
-    final futuroYoutubers = _traerYoutubers(ninoId: ninoId);
-    final futuroCanales = incluirCanalesPropios
-        ? _traerCanalesDelPadre(
-            padreId: padreId,
-            ninoId: ninoId,
-            categoriasIds: categoriasIds,
-            maxVideosPorCanal: maxVideosPorCanalPropio,
-          )
-        : Future.value(<Map<String, dynamic>>[]);
+    final futuroCatalogo = _traerCatalogo(
+      categorias: categorias,
+      rangoEdad: rangoEdad,
+      alFallar: alFallar,
+    );
+    final futuroYoutubers = _videosDeYoutubers(idsYoutubers, alFallar);
+    final futuroCanales = _videosDeCanales(
+      canales,
+      maxVideosPorCanal: maxVideosPorCanalPropio,
+      alFallar: alFallar,
+    );
 
     final listaCatalogo = await futuroCatalogo;
     final listaYoutubers = await futuroYoutubers;
@@ -221,16 +333,39 @@ class VideosNinoService {
     repartir(listaYoutubers, extrasMap);
     repartir(listaCanalesPadre, canalesPadreMap);
 
-    return VideosDelNino(
+    final datos = VideosDelNino(
       catalogo: catalogoMap.values.toList(),
       youtubers: extrasMap.values.toList(),
       canalesPadre: canalesPadreMap.values.toList(),
       rangoEdad: rangoEdad,
       categorias: categorias,
       ninoId: ninoId,
-      fijados: idsDe(datoNino?['videos_fijados']),
-      ocultos: idsDe(datoNino?['videos_ocultos']).toSet(),
+      fijados: fijados,
+      ocultos: ocultos,
+      palabrasBloqueadas: palabras,
+      permitidos: permitidos,
     );
+    if (completa) await CacheListaVideos.guardar(ninoId, clave, datos);
+    return datos;
+  }
+
+  /// La llave de la lista del día. Ver "LA LISTA DEL DÍA" en [obtener].
+  ///
+  /// Todo va ordenado: el mismo conjunto en otro orden es la misma lista, y
+  /// Firestore no garantiza el orden de los arrays. El prefijo `v1` permite
+  /// invalidar todas las listas guardadas si un día cambia su formato.
+  static String claveDeCache({
+    required DateTime dia,
+    required String rangoEdad,
+    required Iterable<String> categorias,
+    required Iterable<String> youtubers,
+    required Iterable<String> canales,
+    required int maxVideosPorCanal,
+  }) {
+    String unir(Iterable<String> l) => (l.toList()..sort()).join(',');
+    return 'v1|${dia.year}-${dia.month}-${dia.day}|$rangoEdad'
+        '|${unir(categorias)}|${unir(youtubers)}|${unir(canales)}'
+        '|$maxVideosPorCanal';
   }
 
   /// Una lista de ids de Firestore, tolerante a lo que venga.
@@ -243,6 +378,7 @@ class VideosNinoService {
   static Future<List<Map<String, dynamic>>> _traerCatalogo({
     required List<Map<String, dynamic>> categorias,
     required String rangoEdad,
+    required void Function() alFallar,
   }) async {
     final porCategoria = await Future.wait(
       categorias.map((cat) async {
@@ -258,6 +394,7 @@ class VideosNinoService {
           // nueve. Antes, al ir en un solo `Future.wait` sin proteger, el
           // primer error tumbaba la carga entera.
           debugPrint('VideosNinoService: falló la categoría $catId: $e');
+          alFallar();
           return <Map<String, dynamic>>[];
         }
       }),
@@ -284,16 +421,31 @@ class VideosNinoService {
     return salida;
   }
 
-  /// Los youtubers que eligió el padre para este niño.
+  /// Los youtubers de este niño, ya recortados según el plan.
   ///
-  /// `obtenerYoutubersNino()` ya recorta a 3 si no hay Premium.
-  static Future<List<Map<String, dynamic>>> _traerYoutubers({
-    required String ninoId,
-  }) async {
+  /// Va aparte de sus videos para poder armar la llave de la lista del día
+  /// sin bajar nada caro.
+  static Future<List<String>> _idsYoutubers(
+    String ninoId,
+    void Function() alFallar,
+  ) async {
     try {
-      final ids = await FirestoreService.obtenerYoutubersNino(ninoId);
-      if (ids.isEmpty) return const [];
+      return await FirestoreService.obtenerYoutubersNino(ninoId);
+    } catch (e) {
+      debugPrint('VideosNinoService: fallaron los youtubers: $e');
+      alFallar();
+      return const [];
+    }
+  }
 
+  /// Los videos de esos youtubers. `obtenerYoutubersNino()` ya recortó a 3
+  /// si no hay Premium.
+  static Future<List<Map<String, dynamic>>> _videosDeYoutubers(
+    List<String> ids,
+    void Function() alFallar,
+  ) async {
+    if (ids.isEmpty) return const [];
+    try {
       final videos = await FirestoreService.obtenerVideosYoutubers(ids);
       return videos.map((v) {
         final video = Map<String, dynamic>.from(v);
@@ -301,20 +453,19 @@ class VideosNinoService {
         return video;
       }).toList();
     } catch (e) {
-      debugPrint('VideosNinoService: fallaron los youtubers: $e');
+      debugPrint('VideosNinoService: fallaron los videos de youtubers: $e');
+      alFallar();
       return const [];
     }
   }
 
-  /// Los canales que agregó el padre. **Todos a la vez, no uno tras otro.**
-  ///
-  /// Cada canal es una llamada a la Cloud Function `videosDeCanal`. En fila
-  /// eran N arranques en frío encadenados; aquí es uno solo de espera.
-  static Future<List<Map<String, dynamic>>> _traerCanalesDelPadre({
+  /// Los canales que agregó el padre para este niño (los documentos, no sus
+  /// videos: una consulta corta, que entra en la llave de la lista del día).
+  static Future<List<Map<String, dynamic>>> _canalesDelNino({
     required String padreId,
     required String ninoId,
     required Set<String> categoriasIds,
-    required int maxVideosPorCanal,
+    required void Function() alFallar,
   }) async {
     try {
       final todos =
@@ -323,46 +474,61 @@ class VideosNinoService {
       // La consulta ya trae solo los canales de ESTE niño. Aquí se filtra
       // además por categoría, por si el padre quitó una categoría después de
       // haber agregado un canal en ella.
-      final delNino = todos.where((c) {
+      //
+      // Y solo los que agregó EL PADRE de este perfil. Las reglas ya
+      // impiden crear otros (auditoría C-1), pero la consulta del niño filtra
+      // por `uid_nino`, no por padre: si alguno se hubiera colado antes del
+      // arreglo, aquí se queda fuera.
+      return todos.where((c) {
         final catId = (c['id_categoria'] ?? '').toString();
-        return categoriasIds.contains(catId);
+        return (c['id_padre'] ?? '').toString() == padreId &&
+            categoriasIds.contains(catId);
       }).toList();
-
-      if (delNino.isEmpty) return const [];
-
-      final porCanal = await Future.wait(
-        delNino.map((canal) async {
-          final url = (canal['channel_url'] ?? '').toString().trim();
-          if (url.isEmpty) return <Map<String, dynamic>>[];
-          try {
-            final videos = await YoutubeService.obtenerVideosDeCanal(
-              url,
-              maxVideos: maxVideosPorCanal,
-            );
-            final nombre = canal['nombre_canal']?.toString().trim() ?? '';
-            return videos.map((v) {
-              final video = Map<String, dynamic>.from(v);
-              video['categoria'] =
-                  nombre.isNotEmpty ? nombre : 'Canal agregado';
-              video['origen'] = 'canal_padre';
-              return video;
-            }).toList();
-          } catch (e) {
-            // Un canal caído no puede tumbar toda la carga: el niño se
-            // quedaría sin ningún video por culpa de uno solo. El `try` va
-            // DENTRO de cada rama, no envolviendo el `Future.wait`, porque
-            // `Future.wait` falla entero en cuanto una rama lanza.
-            debugPrint('VideosNinoService: falló el canal $url: $e');
-            return <Map<String, dynamic>>[];
-          }
-        }),
-      );
-
-      return porCanal.expand((l) => l).toList();
     } catch (e) {
       debugPrint('VideosNinoService: fallaron los canales del padre: $e');
+      alFallar();
       return const [];
     }
+  }
+
+  /// Los videos de esos canales. **Todos a la vez, no uno tras otro.**
+  ///
+  /// Cada canal es una llamada a la Cloud Function `videosDeCanal`. En fila
+  /// eran N arranques en frío encadenados; aquí es uno solo de espera.
+  static Future<List<Map<String, dynamic>>> _videosDeCanales(
+    List<Map<String, dynamic>> canales, {
+    required int maxVideosPorCanal,
+    required void Function() alFallar,
+  }) async {
+    if (canales.isEmpty) return const [];
+    final porCanal = await Future.wait(
+      canales.map((canal) async {
+        final url = (canal['channel_url'] ?? '').toString().trim();
+        if (url.isEmpty) return <Map<String, dynamic>>[];
+        try {
+          final videos = await YoutubeService.obtenerVideosDeCanal(
+            url,
+            maxVideos: maxVideosPorCanal,
+          );
+          final nombre = canal['nombre_canal']?.toString().trim() ?? '';
+          return videos.map((v) {
+            final video = Map<String, dynamic>.from(v);
+            video['categoria'] = nombre.isNotEmpty ? nombre : 'Canal agregado';
+            video['origen'] = 'canal_padre';
+            return video;
+          }).toList();
+        } catch (e) {
+          // Un canal caído no puede tumbar toda la carga: el niño se
+          // quedaría sin ningún video por culpa de uno solo. El `try` va
+          // DENTRO de cada rama, no envolviendo el `Future.wait`, porque
+          // `Future.wait` falla entero en cuanto una rama lanza.
+          debugPrint('VideosNinoService: falló el canal $url: $e');
+          alFallar();
+          return <Map<String, dynamic>>[];
+        }
+      }),
+    );
+    return porCanal.expand((l) => l).toList();
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -429,6 +595,8 @@ class VideosNinoService {
         youtubers: datos.youtubers,
         fijados: datos.fijados,
         ocultos: datos.ocultos,
+        palabrasBloqueadas: datos.palabrasBloqueadas,
+        permitidos: datos.permitidos,
         dia: dia,
       );
 
@@ -461,6 +629,8 @@ class VideosNinoService {
     required List<Map<String, dynamic>> youtubers,
     List<String> fijados = const [],
     Set<String> ocultos = const {},
+    List<String> palabrasBloqueadas = const [],
+    Set<String> permitidos = const {},
     DateTime? dia,
   }) {
     final hoy = dia ?? DateTime.now();
@@ -498,7 +668,61 @@ class VideosNinoService {
       youtubers: revuelto(youtubers),
     );
 
-    return aplicarEdicionDelPadre(mezcla, fijados: fijados, ocultos: ocultos);
+    return aplicarEdicionDelPadre(
+      mezcla,
+      fijados: fijados,
+      ocultos: ocultos,
+      palabrasBloqueadas: palabrasBloqueadas,
+      permitidos: permitidos,
+    );
+  }
+
+  /// ¿Qué palabra bloqueada aparece en este título? `null` si ninguna.
+  ///
+  /// ── QUÉ CUENTA COMO "PARECIDO" ────────────────────────────────────────
+  ///
+  /// El padre escribe "guerra" y espera que tampoco salgan "guerras" ni
+  /// "guerrero". Sin un diccionario de por medio, la regla es por raíz:
+  ///
+  ///   · se ignoran tildes y mayúsculas ("VIAJÉ" es "viaje");
+  ///   · a la palabra se le quita la última vocal o "s" si tiene más de 4
+  ///     letras ("guerra" → "guerr", "viaje" → "viaj");
+  ///   · bloquea toda palabra del título que EMPIECE por esa raíz: guerra,
+  ///     guerras, guerrero, guerrilla; viaje, viajes, viajar, viajero.
+  ///   · si el padre escribe varias palabras ("segunda guerra"), se busca la
+  ///     frase entera.
+  ///
+  /// Se equivoca hacia el lado seguro: "arma" también saca "armario". Para
+  /// eso está la lista de filtrados, donde el padre devuelve lo que sí quiere.
+  static String? palabraQueBloquea(String titulo, List<String> palabras) {
+    if (palabras.isEmpty) return null;
+    final limpio = _normalizar(titulo);
+    final enTitulo = limpio.split(' ').where((w) => w.isNotEmpty).toList();
+    for (final original in palabras) {
+      final p = _normalizar(original).trim();
+      if (p.isEmpty) continue;
+      if (p.contains(' ')) {
+        if (' $limpio '.contains(' $p ')) return original;
+        continue;
+      }
+      final raiz = p.length > 4 && 'aeiousAEIOUS'.contains(p[p.length - 1])
+          ? p.substring(0, p.length - 1)
+          : p;
+      if (enTitulo.any((w) => w.startsWith(raiz))) return original;
+    }
+    return null;
+  }
+
+  static String _normalizar(String texto) {
+    const conTilde = 'áàäâãéèëêíìïîóòöôõúùüûñç';
+    const sinTilde = 'aaaaaeeeeiiiiooooouuuunc';
+    final b = StringBuffer();
+    for (final ch in texto.toLowerCase().split('')) {
+      final i = conTilde.indexOf(ch);
+      final c = i >= 0 ? sinTilde[i] : ch;
+      b.write(RegExp(r'[a-z0-9]').hasMatch(c) ? c : ' ');
+    }
+    return b.toString().replaceAll(RegExp(r' +'), ' ').trim();
   }
 
   /// Mete una lista nueva en una sesión que ya está en curso, sin que el
@@ -520,10 +744,16 @@ class VideosNinoService {
   ///     que ya vio. Así sus próximos videos son los mismos que ve el padre.
   ///
   /// Devuelve la lista y el índice donde quedó el video en pantalla.
+  ///
+  /// [subirTrasActual]: los videos que el padre acaba de mandar "de primero"
+  /// mientras el niño está viendo. Van JUSTO DESPUÉS del que está en
+  /// pantalla, aunque el niño ya los hubiera visto hoy: el padre lo pidió
+  /// ahora, viendo en qué video va su hijo.
   static ({List<Map<String, dynamic>> lista, int indice}) fusionarEnCurso({
     required List<Map<String, dynamic>> actual,
     required int indice,
     required List<Map<String, dynamic>> nueva,
+    List<String> subirTrasActual = const [],
   }) {
     if (actual.isEmpty || indice < 0 || indice >= actual.length) {
       return (lista: nueva, indice: 0);
@@ -533,16 +763,25 @@ class VideosNinoService {
 
     final permitidos = nueva.map(id).toSet();
     final enPantalla = actual[indice];
+    final porId = {for (final v in nueva) id(v): v};
+    final subir = [
+      for (final s in subirTrasActual)
+        if (s != id(enPantalla) && porId[s] != null) porId[s]!,
+    ];
+    final idsSubir = subir.map(id).toSet();
     final vistos = [
       for (var i = 0; i < indice; i++)
-        if (permitidos.contains(id(actual[i]))) actual[i],
+        if (permitidos.contains(id(actual[i])) &&
+            !idsSubir.contains(id(actual[i])))
+          actual[i],
     ];
-    final yaVistos = {...vistos.map(id), id(enPantalla)};
+    final yaVistos = {...vistos.map(id), id(enPantalla), ...idsSubir};
 
     return (
       lista: [
         ...vistos,
         enPantalla,
+        ...subir,
         ...nueva.where((v) => !yaVistos.contains(id(v))),
       ],
       indice: vistos.length,
@@ -559,12 +798,26 @@ class VideosNinoService {
     List<Map<String, dynamic>> orden, {
     List<String> fijados = const [],
     Set<String> ocultos = const {},
+    List<String> palabrasBloqueadas = const [],
+    Set<String> permitidos = const {},
   }) {
     String id(Map<String, dynamic> v) => (v['video_id'] ?? '').toString();
 
-    final visibles = ocultos.isEmpty
+    // Fuera lo que el padre quitó a mano y lo que atrapa su filtro de
+    // palabras (salvo lo que él mismo dejó pasar).
+    bool fuera(Map<String, dynamic> v) {
+      if (ocultos.contains(id(v))) return true;
+      if (palabrasBloqueadas.isEmpty || permitidos.contains(id(v))) {
+        return false;
+      }
+      return palabraQueBloquea(
+              (v['titulo'] ?? '').toString(), palabrasBloqueadas) !=
+          null;
+    }
+
+    final visibles = ocultos.isEmpty && palabrasBloqueadas.isEmpty
         ? orden
-        : orden.where((v) => !ocultos.contains(id(v))).toList();
+        : orden.where((v) => !fuera(v)).toList();
     if (fijados.isEmpty) return visibles;
 
     final porId = {for (final v in visibles) id(v): v};
@@ -704,5 +957,69 @@ class VideosNinoService {
     }
 
     return resultado;
+  }
+}
+
+
+/// La lista del día de un niño, guardada en el teléfono.
+///
+/// Una entrada por niño, que se reemplaza cuando cambia la llave. Solo
+/// guarda QUÉ videos hay —id, título, miniatura, canal—, nada personal: es
+/// la misma información que cualquiera con cuenta lee del catálogo.
+///
+/// Cualquier fallo al leer o escribir se trata como "no hay lista guardada":
+/// lo peor que puede pasar es volver a bajarla, nunca quedarse sin videos.
+class CacheListaVideos {
+  const CacheListaVideos._();
+
+  static String _llave(String ninoId) => 'lista_videos_$ninoId';
+
+  static Future<
+      ({
+        List<Map<String, dynamic>> catalogo,
+        List<Map<String, dynamic>> youtubers,
+        List<Map<String, dynamic>> canalesPadre,
+      })?> leer(String ninoId, String clave) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final crudo = prefs.getString(_llave(ninoId));
+      if (crudo == null) return null;
+      final m = jsonDecode(crudo) as Map<String, dynamic>;
+      if (m['clave'] != clave) return null;
+      List<Map<String, dynamic>> lista(String k) => (m[k] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      return (
+        catalogo: lista('catalogo'),
+        youtubers: lista('youtubers'),
+        canalesPadre: lista('canalesPadre'),
+      );
+    } catch (e) {
+      debugPrint('CacheListaVideos.leer: $e');
+      return null;
+    }
+  }
+
+  static Future<void> guardar(
+      String ninoId, String clave, VideosDelNino datos) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _llave(ninoId),
+        jsonEncode(
+          {
+            'clave': clave,
+            'catalogo': datos.catalogo,
+            'youtubers': datos.youtubers,
+            'canalesPadre': datos.canalesPadre,
+          },
+          // Por si algún campo trae un tipo de Firestore: se guarda como
+          // texto en vez de tumbar el guardado entero.
+          toEncodable: (o) => o.toString(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('CacheListaVideos.guardar: $e');
+    }
   }
 }

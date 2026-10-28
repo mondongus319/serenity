@@ -70,7 +70,8 @@ class NotificationService {
     _onTokenRefresh = onTokenRefresh;
 
     _tokenRefreshSub = _messaging.onTokenRefresh.listen((newToken) async {
-      debugPrint('🔄 FCM Token renovado: $newToken');
+      // Sin el token: `debugPrint` también escribe en release (auditoría B-6).
+      debugPrint('🔄 FCM Token renovado');
       if (newToken.isNotEmpty && _onTokenRefresh != null) {
         try {
           await _onTokenRefresh!(newToken);
@@ -147,7 +148,7 @@ class NotificationService {
   static Future<String> getToken() async {
     try {
       final token = await _messaging.getToken();
-      debugPrint('🔔 FCM TOKEN: ${token ?? "VACÍO"}');
+      debugPrint('🔔 FCM token: ${token == null ? "VACÍO" : "obtenido"}');
       return token ?? '';
     } catch (e) {
       debugPrint('❌ ERROR TOKEN: $e');

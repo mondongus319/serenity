@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -41,6 +42,10 @@ class VideosPreviewScreen extends StatefulWidget {
 class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
   VideosDelNino? _datos;
 
+  /// El video que el niño está viendo, si tiene la app abierta ahora.
+  String? _videoActual;
+  StreamSubscription? _perfil;
+
   bool _cargando = true;
   String _estado = 'Cargando videos...';
   String? _error;
@@ -49,6 +54,29 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
   void initState() {
     super.initState();
     _cargar();
+    _escucharVideoActual();
+  }
+
+  // ── EN QUÉ VIDEO VA EL NIÑO ──────────────────────────────────────────────
+  //
+  // El teléfono del niño escribe `video_actual` en su perfil al cambiar de
+  // video. Se escucha solo mientras esta pantalla está abierta. Para no
+  // mostrar un "viendo ahora" de ayer, se exige que la sesión esté activa y
+  // que el último latido (cada minuto) sea reciente.
+  void _escucharVideoActual() {
+    _perfil = FirestoreService.streamNino(widget.ninoId).listen((doc) {
+      final d = doc.data() as Map<String, dynamic>? ?? {};
+      final latido = d['ultimo_latido'];
+      final reciente = latido is Timestamp &&
+          DateTime.now().difference(latido.toDate()) <
+              const Duration(minutes: 3);
+      final actual = d['sesion_activa'] == true && reciente
+          ? d['video_actual']?.toString()
+          : null;
+      if (mounted && actual != _videoActual) {
+        setState(() => _videoActual = actual);
+      }
+    }, onError: (e) => debugPrint('video actual: $e'));
   }
 
   @override
@@ -56,10 +84,13 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
     // Lo que quede pendiente se manda igual: el SDK de Firestore encola la
     // escritura aunque la pantalla ya no exista.
     if (_guardado != null) _guardar();
+    _perfil?.cancel();
     super.dispose();
   }
 
-  Future<void> _cargar() async {
+  /// [forzar]: el botón de recargar se salta la lista guardada del día. Al
+  /// abrir la pantalla no hace falta: si nada cambió, la guardada es la buena.
+  Future<void> _cargar({bool forzar = false}) async {
     // Primero lo pendiente: si no, la recarga traería la lista de antes del
     // último cambio y lo desharía en pantalla.
     if (_guardado != null) await _guardar();
@@ -76,6 +107,7 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
       final datos = await VideosNinoService.obtener(
         ninoId: widget.ninoId,
         padreId: widget.padreId,
+        forzar: forzar,
         onProgreso: (m) {
           if (mounted) setState(() => _estado = m);
         },
@@ -125,6 +157,7 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
         ninoId: widget.ninoId,
         fijados: d.fijados,
         ocultos: d.ocultos,
+        permitidos: d.permitidos,
       );
     } catch (e) {
       debugPrint('guardarEdicionLista error: $e');
@@ -140,7 +173,11 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
     // Arriba del todo: "que salga de primero" es literal. Desde ahí el
     // padre lo puede arrastrar si lo quiere segundo o tercero.
     _editar(d.conEdicion(fijados: [id, ...d.fijados.where((f) => f != id)]));
-    _avisar('Saldrá de primero');
+    // Si el niño está viendo, no "sale de primero" en abstracto: le sale
+    // justo después del video en el que va (`fusionarEnCurso`).
+    _avisar(_videoActual != null
+        ? 'Le saldrá justo después del video que está viendo'
+        : 'Saldrá de primero');
   }
 
   void _restablecerOrden() {
@@ -210,6 +247,26 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
     _avisar('Video devuelto a la lista');
   }
 
+  void _permitir(Map<String, dynamic> v) {
+    final d = _datos;
+    if (d == null) return;
+    final id = _id(v);
+    HapticFeedback.selectionClick();
+    _editar(d.conEdicion(permitidos: {...d.permitidos, id}));
+    _avisar(
+      'Video devuelto a la lista',
+      accion: SnackBarAction(
+        label: 'Deshacer',
+        textColor: AppColors.accentCyan,
+        onPressed: () {
+          final ahora = _datos;
+          if (ahora == null || !mounted) return;
+          _editar(ahora.conEdicion(permitidos: {...ahora.permitidos}..remove(id)));
+        },
+      ),
+    );
+  }
+
   void _avisar(String texto, {SnackBarAction? accion}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -257,12 +314,14 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
       error: _error,
       onVolver: () => Navigator.pop(context),
       onAbrirVideo: _abrirVideo,
-      onRecargar: _cargar,
+      onRecargar: () => _cargar(forzar: true),
       onFijar: _fijar,
       onRestablecerOrden: _restablecerOrden,
       onReordenarFijados: _reordenarFijados,
       onQuitar: _quitar,
       onRestaurar: _restaurar,
+      onPermitir: _permitir,
+      videoActual: _videoActual,
     );
   }
 }

@@ -410,3 +410,57 @@ quedó libre prepara el próximo.
 ⚠️ Son dos WebViews en vez de uno. Probar en un Android de gama baja con
 `flutter run --release`: memoria y que el deslizamiento no se trabe.
 
+---
+
+## 8. Bajar el gasto de Firestore (23 de octubre de 2026)
+
+Medido en producción: cada categoría tiene ~210 videos por edad, y cada
+video es una lectura. Armar la lista de un niño con 4 categorías costaba
+~850 lecturas, y se armaba varias veces al día. Estimado con 500 niños:
+30–65 USD/mes. Tres arreglos:
+
+1. **La lista del día, guardada en el teléfono** (`CacheListaVideos`,
+   SharedPreferences). La llave es: día, edad, categorías, youtubers y
+   canales del padre (`claveDeCache`). Si no cambió, no se baja nada:
+   saber la llave cuesta ~5 lecturas. El orden y los quitados del padre
+   NO entran en la llave: se aplican encima con lo que trae el perfil, así
+   que reordenar o quitar ya no rebaja el catálogo. Una lista a la que le
+   faltó algo (canal caído, categoría fallida) no se guarda. El botón de
+   recargar de la vista previa del padre la fuerza (`forzar: true`).
+2. **Los videos de youtubers, solo los suyos.** `obtenerVideosYoutubers`
+   leía la colección ENTERA (622) y filtraba en el teléfono; ahora consulta
+   por `canal_youtuber_id` de a 30. Verificado antes: los 622 tienen el
+   campo y `activo` + `in` no pide índice.
+3. **Sin descripción en el catálogo ni en youtubers.** Era 880 de 1.556
+   bytes por video y la app nunca la muestra. Aplica tras desplegar
+   funciones, en la siguiente corrida diaria.
+
+Estimado después, con 500 niños: ~6–15 USD/mes. Lo cuidan las pruebas de
+"lista del día" en `test/videos_nino_service_test.dart`.
+
+---
+
+## 9. Reproductor más grande, filtro de palabras y "viendo ahora" (27-10-2026)
+
+- **Reproductor:** ya no es una franja 16:9: ocupa todo el hueco entre la
+  barra de botones (`_kAlturaBarra`) y el bloque de información
+  (`_kAlturaInfo`). Se le pasa a `YoutubePlayer` el `aspectRatio` del hueco
+  y YouTube encaja el video con franjas negras: **no se recorta nada**. Un
+  Short vertical llena el alto. La miniatura de la página va con
+  `BoxFit.contain` para coincidir. El paquete lee `aspectRatio` una sola
+  vez: sirve porque la pantalla está fija en vertical.
+- **Palabras bloqueadas** (por niño, `palabras_bloqueadas`): se aplican al
+  ordenar, como los quitados, así que padre e hijo ven lo mismo y filtrar
+  no rebaraja el resto. "Parecido" = palabras del título que empiezan por
+  la raíz (sin tildes; "guerra" → guerr…). Lo filtrado aparece en la
+  pestaña "Filtrados" de la vista previa; "Dejar que lo vea" lo apunta en
+  `videos_permitidos`, que gana al filtro. La tarjeta está en el detalle
+  del hijo (`PalabrasBloqueadasCard`).
+- **Viendo ahora:** el feed escribe `video_actual` en cada cambio de video
+  (está en `soloCamposDelNino()`). La vista previa lo escucha y lo muestra
+  solo si `sesion_activa` y el último latido tiene menos de 3 minutos.
+- **"De primero" mientras ve:** el feed compara los fijados nuevos con los
+  anteriores y los pasa a `fusionarEnCurso(subirTrasActual:)`: salen justo
+  después del video en pantalla, aunque ya los hubiera visto hoy.
+- El aviso "Activar protección" sale ahora en cada entrada al perfil (antes,
+  solo la primera vez), antes del de Android.

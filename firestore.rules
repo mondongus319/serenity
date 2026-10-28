@@ -206,16 +206,96 @@ service cloud.firestore {
                    // que vive dentro de la app, no una imagen ni una URL. Lo
                    // peor que puede escribir un APK modificado es un id que
                    // no existe, y entonces se ve la inicial de siempre.
-                   'avatar'
+                   'avatar',
+                   // Los youtubers los elige el NIÑO en su galería. Antes
+                   // no estaba aquí y, con cuenta propia, la galería no podía
+                   // guardar (auditoría M-5). Solo mientras el padre los deje
+                   // encendidos: ver `youtubersSiLosDejan()`.
+                   'youtubers_seleccionados',
+                   // En qué video va: lo muestra la vista previa del padre.
+                   // Solo un id de video y la hora; nada que desbloquear.
+                   'video_actual',
+                   'video_actual_en'
                  ]);
+      }
+
+      // ── EL TIEMPO DE PANTALLA NO SE PUEDE "DEVOLVER" (auditoría A-1) ────
+      //
+      // El niño reporta su propio consumo, así que antes podía escribir
+      // `consumido_segundos: 0` y tener el día entero otra vez, o silenciar
+      // los avisos al padre.
+      //
+      // Dentro del MISMO día el consumo solo sube y los avisos no se tocan.
+      // El reinicio legítimo de medianoche (`reiniciarConsumoDiario`) sí pone
+      // todo a cero, pero junto con un `limite_fecha` posterior — y la fecha
+      // solo puede avanzar hasta mañana (hora del servidor, UTC).
+      //
+      // ⚠️ El "+1 día" es a propósito: el servidor va en UTC y un teléfono
+      // en UTC+5 o UTC+10 ya está en el día siguiente. Sin ese margen, a
+      // ese niño se le negaría el reinicio legítimo y se quedaría bloqueado
+      // hasta que en UTC también fuera mañana.
+      //
+      // shortcut: queda adelantar la fecha UN día para reiniciar antes de
+      // tiempo (como mucho un día de más). Cerrarlo del todo exige que el
+      // reinicio lo haga el servidor y no el teléfono.
+      function fechaComoNumero(f) {
+        return int(f[0:4]) * 10000 + int(f[5:7]) * 100 + int(f[8:10]);
+      }
+
+      function mananaEnElServidor() {
+        let t = request.time + duration.value(1, 'd');
+        return t.year() * 10000 + t.month() * 100 + t.day();
+      }
+
+      function tiempoHonesto() {
+        let antes = resource.data;
+        let despues = request.resource.data;
+        let fechaAntes = antes.get('limite_fecha', '');
+        let fechaDespues = despues.get('limite_fecha', '');
+        return fechaDespues == fechaAntes
+          ? (
+              despues.get('consumido_segundos', 0) >= antes.get('consumido_segundos', 0)
+              && despues.get('aviso_5min_enviado', false) == antes.get('aviso_5min_enviado', false)
+              && despues.get('aviso_fin_enviado', false) == antes.get('aviso_fin_enviado', false)
+            )
+          : (
+              fechaDespues is string
+              && fechaDespues.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+              && fechaDespues > fechaAntes
+              && fechaComoNumero(fechaDespues) <= mananaEnElServidor()
+            );
+      }
+
+      // El niño cambia SUS youtubers solo si el padre no los apagó, y con un
+      // tope para que nadie meta una lista de mil.
+      function youtubersSiLosDejan() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['youtubers_seleccionados'])
+          || (
+            resource.data.get('youtubers_habilitados', true) != false
+            && request.resource.data.youtubers_seleccionados is list
+            && request.resource.data.youtubers_seleccionados.size() <= 50
+          );
       }
 
       // Un documento suelto: el tuyo, el del niño de este teléfono, o el que
       // todavía espera vinculación.
+      //
+      // ⚠️ AUDITORÍA M-1: la rama "sin dueño" la podía usar CUALQUIERA que
+      // conociera el id, y leía el código de vinculación (con él se roba el
+      // perfil) y la contraseña. Ahora el perfil que espera código solo lo
+      // lee el teléfono que lo creó, que ya entra por `esElDispositivoDelNino`.
+      //
+      // Queda abierta solo para los perfiles SIN `uid_nino`, los del APK
+      // viejo (ver la rama transitoria de `create`): ese teléfono no tiene
+      // otra forma de seguir su propio perfil. Se quita con esa rama.
       allow get: if conCuenta() && (
                    esElPadre() ||
                    esElDispositivoDelNino() ||
-                   resource.data.get('id_padre', null) == null
+                   (
+                     resource.data.get('id_padre', null) == null &&
+                     resource.data.get('uid_nino', null) == null
+                   )
                  );
 
       // Consultas. El `||` no abre nada: las reglas se evalúan contra CADA
@@ -252,9 +332,18 @@ service cloud.firestore {
       // campo no devuelve false: LANZA un error de evaluación. El resultado
       // final es el mismo —denegar— pero el error tapa el motivo real y hace
       // imposible leer por qué falló algo en los registros.
+      //
+      // AUDITORÍA B-1: el perfil nace SIN contenido elegido. Si no, el
+      // teléfono del niño se creaba el perfil con todas las categorías ya
+      // puestas, y si el padre nunca entraba a configurarlas se quedaban.
       allow create: if conCuenta()
                     && request.resource.data.get('id_padre', null) == null
                     && request.resource.data.get('activo', true) == false
+                    && request.resource.data.get('categorias_permitidas', []).size() == 0
+                    && !request.resource.data.keys().hasAny([
+                         'dentro_del_plan', 'plan_premium', 'plan_premium_hasta',
+                         'youtubers_habilitados', 'videos_fijados', 'videos_ocultos'
+                       ])
                     && (
                       request.resource.data.get('uid_nino', null) == miUid() ||
                       request.resource.data.get('uid_nino', null) == null
@@ -289,17 +378,55 @@ service cloud.firestore {
                     && esElPadre()
                     && request.resource.data.get('id_padre', null) == resource.data.get('id_padre', null)
                     && request.resource.data.get('uid_nino', null) == resource.data.get('uid_nino', null)
-                    && request.resource.data.get('dentro_del_plan', null) == resource.data.get('dentro_del_plan', null);
+                    && request.resource.data.get('dentro_del_plan', null) == resource.data.get('dentro_del_plan', null)
+                    // La copia del plan la escribe `recalcularAccesoHijos`
+                    // (auditoría A-3). Si el padre pudiera, se pondría Premium
+                    // en el perfil de su hijo sin pagar.
+                    && !request.resource.data.diff(resource.data).affectedKeys()
+                          .hasAny(['plan_premium', 'plan_premium_hasta']);
 
       // ── EL DISPOSITIVO DEL NIÑO: solo reporta lo suyo ────────────────
       allow update: if conCuenta()
                     && resource != null
                     && esElDispositivoDelNino()
-                    && soloCamposDelNino();
+                    && soloCamposDelNino()
+                    && tiempoHonesto()
+                    && youtubersSiLosDejan();
 
       // Nunca se borra: se marca `eliminado: true`. Así no quedan colgando
       // las referencias del historial de uso ni de las sesiones.
       allow delete: if false;
+
+      // ── LA CONTRASEÑA DEL PERFIL (auditoría A-2) ─────────────────────
+      //
+      // Vivía en el propio documento del niño, y el teléfono del niño lo
+      // lee entero: Firestore no tiene lecturas por campo. Así que el niño
+      // leía su contraseña en texto plano. Ahora vive aquí, donde solo
+      // entra el padre; el teléfono del niño la comprueba con la Cloud
+      // Function `validarClaveNino`, que además limita los intentos.
+      //
+      // El teléfono del niño solo puede CREARLA, y solo mientras su perfil
+      // espera código: es el paso de registro, donde él mismo la elige.
+      // `getAfter` porque se escribe en el mismo lote que el perfil.
+      match /privado/{docPrivado} {
+        function perfilAhora() {
+          return get(/databases/$(database)/documents/ninos/$(ninoId)).data;
+        }
+        function perfilTrasEscribir() {
+          return getAfter(/databases/$(database)/documents/ninos/$(ninoId)).data;
+        }
+
+        allow read, update, delete: if conCuenta()
+                                    && perfilAhora().get('id_padre', null) == miUid();
+
+        allow create: if conCuenta() && (
+                        perfilTrasEscribir().get('id_padre', null) == miUid() ||
+                        (
+                          perfilTrasEscribir().get('id_padre', null) == null &&
+                          perfilTrasEscribir().get('uid_nino', null) == miUid()
+                        )
+                      );
+      }
     }
 
     // ── CANALES QUE AGREGA EL PADRE ──────────────────────────────────────
@@ -325,12 +452,33 @@ service cloud.firestore {
                     resource.data.get('uid_nino', null) == miUid()
                   );
 
+      // ⚠️ AUDITORÍA C-1: antes bastaba `id_padre == miUid()`, y el
+      // teléfono del niño cumplía eso poniéndose A SÍ MISMO como padre: se
+      // metía cualquier canal de YouTube en su propio feed. Ahora el canal
+      // tiene que apuntar a un perfil del que quien escribe ES el padre, y
+      // llevar el mismo `uid_nino` que ese perfil (o ninguno, si el perfil
+      // no lo tiene). Cuesta una lectura por canal agregado, que es raro.
       allow create: if conCuenta()
-                    && request.resource.data.get('id_padre', null) == miUid();
+                    && request.resource.data.get('id_padre', null) == miUid()
+                    && canalDeUnHijoSuyo();
 
-      allow update, delete: if conCuenta()
-                            && resource != null
-                            && resource.data.get('id_padre', null) == miUid();
+      // Y una vez creado no cambia de niño: si no, el mismo truco se haría
+      // en dos pasos (crear para un hijo propio y luego reapuntarlo).
+      allow update: if conCuenta()
+                    && resource != null
+                    && resource.data.get('id_padre', null) == miUid()
+                    && !request.resource.data.diff(resource.data).affectedKeys()
+                          .hasAny(['id_padre', 'id_nino', 'uid_nino']);
+
+      allow delete: if conCuenta()
+                    && resource != null
+                    && resource.data.get('id_padre', null) == miUid();
+
+      function canalDeUnHijoSuyo() {
+        let perfil = get(/databases/$(database)/documents/ninos/$(request.resource.data.get('id_nino', '-'))).data;
+        return perfil.get('id_padre', null) == miUid()
+          && request.resource.data.get('uid_nino', null) == perfil.get('uid_nino', null);
+      }
     }
 
     // ── CATÁLOGO ─────────────────────────────────────────────────────────
@@ -377,8 +525,19 @@ service cloud.firestore {
     match /sesiones/{sesionId} {
       allow read: if false;
 
-      allow create, update: if conCuenta()
-                            && request.resource.data.id_usuario == miUid();
+      //
+      // ⚠️ AUDITORÍA M-4: antes se miraba solo lo que se escribía, así que
+      // cualquiera sobrescribía la sesión de otro (con su `device_id`) y le
+      // cortaba las notificaciones. Ahora el id lleva el uid del dueño
+      // (`{device_id}_{tipo}_{uid}`) y solo él lo actualiza. Los documentos
+      // viejos `{device_id}_{tipo}` los sigue actualizando su dueño.
+      allow create: if conCuenta()
+                    && request.resource.data.id_usuario == miUid()
+                    && sesionId.matches('.*_' + miUid());
+
+      allow update: if conCuenta()
+                    && resource.data.get('id_usuario', null) == miUid()
+                    && request.resource.data.id_usuario == miUid();
 
       allow delete: if false;
     }
@@ -394,7 +553,10 @@ service cloud.firestore {
     // solo para no perder lo ya escrito.
     match /tiempo_uso/{registroId} {
       allow read: if false;
-      allow create: if conCuenta();
+      // Auditoría B-2: antes, cualquiera escribía cualquier cosa. Solo queda
+      // el registro del propio padre; el del niño se dejó de escribir.
+      allow create: if conCuenta()
+                    && request.resource.data.get('id_usuario', null) == miUid();
       allow update, delete: if false;
     }
 
@@ -432,10 +594,15 @@ service cloud.firestore {
                     resource.data.get('id_padre', null) == miUid()
                   );
 
-      allow create: if conCuenta() && (
-                      request.resource.data.get('id_padre', null) == miUid() ||
-                      request.resource.data.get('uid_nino', null) == miUid()
-                    );
+      //
+      // ⚠️ AUDITORÍA M-2 y M-3: antes bastaba con ponerse a sí mismo en
+      // `id_padre` o en `uid_nino`. Un tercero creaba el mes siguiente de un
+      // niño ajeno (y el niño real ya no podía escribir su uso), y el propio
+      // niño creaba su mes con otro `id_padre` para esconderle el reporte a
+      // su papá. Ahora el documento tiene que coincidir con el perfil:
+      // su id empieza por el niño, `id_padre` es el del perfil, y quien
+      // escribe es el padre o el teléfono de ese perfil.
+      allow create: if conCuenta() && usoDeUnPerfilPropio(docId);
 
       // No se puede cambiar de dueño en una actualización: los dos uids
       // tienen que seguir siendo los mismos después de escribir.
@@ -485,6 +652,22 @@ service cloud.firestore {
       allow delete: if conCuenta()
                     && resource != null
                     && resource.data.get('id_padre', null) == miUid();
+
+      function usoDeUnPerfilPropio(docId) {
+        let datos = request.resource.data;
+        let idNino = datos.get('id_nino', '-');
+        let perfil = get(/databases/$(database)/documents/ninos/$(idNino)).data;
+        return docId.matches(idNino + '_.*')
+          && datos.get('id_padre', null) == perfil.get('id_padre', null)
+          && (
+            perfil.get('id_padre', null) == miUid() ||
+            perfil.get('uid_nino', null) == miUid()
+          )
+          && (
+            datos.get('uid_nino', null) == null ||
+            datos.get('uid_nino', null) == miUid()
+          );
+      }
     }
 
     // ── COMPRAS DE GOOGLE PLAY ───────────────────────────────────────────

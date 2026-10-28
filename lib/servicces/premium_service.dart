@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 /// ─────────────────────────────────────────────────────────────────────────────
 /// ESTADO DEL PLAN (gratis / Premium)
@@ -118,10 +119,30 @@ class PremiumService {
     if (ninoId.isEmpty) return false;
     try {
       final nino = await _db.collection('ninos').doc(ninoId).get();
-      final padreId = nino.data()?['id_padre']?.toString() ?? '';
-      return esPremium(padreId);
+      return esPremiumParaNino(nino.data() ?? const {});
     } catch (_) {
       return false;
     }
+  }
+
+  /// ¿El padre de ESTE niño tiene Premium?, desde el teléfono que pregunte.
+  ///
+  /// ⚠️ AUDITORÍA A-3. El teléfono del niño con cuenta propia no puede leer
+  /// `padres/{id}`: `esPremium` le respondía "gratis" siempre, y el hijo de
+  /// una familia que paga se quedaba sin las categorías Premium y con 3
+  /// youtubers — mientras la vista previa del padre mostraba otra lista.
+  ///
+  /// El padre lee su propio documento, que es la verdad al instante. El
+  /// niño lee la copia que deja `recalcularAccesoHijos` en su perfil, con su
+  /// vencimiento: así un plan caducado se respeta aunque nadie la recalcule.
+  static Future<bool> esPremiumParaNino(Map<String, dynamic> datosNino) async {
+    final padreId = datosNino['id_padre']?.toString() ?? '';
+    if (padreId.isNotEmpty &&
+        FirebaseAuth.instance.currentUser?.uid == padreId) {
+      return esPremium(padreId);
+    }
+    if (datosNino['plan_premium'] != true) return false;
+    final hasta = datosNino['plan_premium_hasta'];
+    return hasta is! Timestamp || hasta.toDate().isAfter(DateTime.now());
   }
 }

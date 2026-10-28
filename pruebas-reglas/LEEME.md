@@ -54,8 +54,12 @@ hay que tocar `pruebas.js`.
 - **F. Ataques** — la auditoría del 22-10-2026
   (`docs/auditoria-seguridad.md`). Cada caso afirma el comportamiento
   seguro, así que **un ❌ en F es un hueco abierto, no una prueba rota**.
-  Mientras no se arreglen los hallazgos, la corrida termina con 20 ❌ y
-  código de salida 1. Al arreglar uno, su ❌ debe pasar a ✅ y quedarse ahí.
+  Los casos marcados "(legítimo)" son lo contrario: uso normal que las
+  reglas nuevas NO pueden romper. Hoy: **137 pasan, 0 fallan**.
+- ⚠️ **Dos veces nos dio un falso ❌** la misma trampa: escribir un valor
+  que el documento YA tenía (p. ej. `dentro_del_plan: true` sobre `true`).
+  Las reglas comparan antes y después, y un cambio que no cambia nada pasa.
+  Al probar que algo está prohibido, siembra antes el valor contrario.
 
 ⚠️ Cuando la corrida termina con ❌, `emulators:exec` deja el emulador vivo
 y la siguiente dirá "port taken". Ver abajo cómo matarlo por puerto.

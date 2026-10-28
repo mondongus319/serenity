@@ -43,6 +43,7 @@ Si vas a tocar un área, lee su documento primero:
 
 | Área | Documento |
 |---|---|
+| **Dónde quedamos (léelo primero)** | `estado-actual.md` |
 | Esquema de Firestore, nombres de campos | `esquema-firestore-serenity.md` |
 | Cuentas padre/hijo, vinculación | `como-funcionan-las-cuentas.md`, `vinculacion-cuentas-separadas.md`, `regla-cuenta-de-nino.md` |
 | Lista de videos, feed vertical | `lista-y-feed-de-videos.md`, `orden-3x1-se-rompia-a-mitad-de-sesion.md` |
@@ -51,6 +52,7 @@ Si vas a tocar un área, lee su documento primero:
 | Premium, compras | `premium-serenity.md` |
 | Publicación en Play | `publicacion-google-play-serenity.md`, `publicacion-legal-serenity.md`, `publico-objetivo-play-serenity.md` |
 | Cuando algo falla con "INTERNAL" | `cuando-todo-falla-con-internal.md` |
+| Seguridad, reglas, orden de despliegue | `auditoria-seguridad.md` |
 
 ---
 
@@ -101,8 +103,13 @@ base de datos entera y no pasa por las reglas de seguridad.
   evaluación** → deniega. Usa `resource.data.get('campo', valorPorDefecto)`.
 - Modelo de dos dueños: `id_padre` (el padre) y `uid_nino` (el dispositivo
   del niño), con permisos deliberadamente asimétricos.
-- Tres campos que **solo el servidor** puede escribir: `uid_nino`,
-  `dentro_del_plan`, `es_dispositivo_nino`.
+- Campos que **solo el servidor** puede escribir: `uid_nino`,
+  `dentro_del_plan`, `plan_premium`, `plan_premium_hasta` (en `ninos`) y
+  `es_dispositivo_nino` (en `padres`).
+- **La contraseña del perfil vive en `ninos/{id}/privado/clave`**, que solo
+  lee el padre, y se valida con la Cloud Function `validarClaveNino`. El
+  teléfono del niño lee su perfil ENTERO (no existen lecturas por campo):
+  nada secreto puede vivir en `ninos/{id}`. Ver `auditoria-seguridad.md`.
 - `soloCamposDelNino()` es la lista blanca de lo que el dispositivo del niño
   puede escribir en su propio perfil.
 - **Las Cloud Functions necesitan plan Blaze.** Firestore funciona en Spark,
@@ -153,14 +160,14 @@ node reparar-duenos.js         # solo mira; --arreglar corrige
 
 ## Pendientes conocidos
 
-- Caché en disco de la lista de videos (para que salga instantánea). Diseño
-  en `optimizacion-arranque-y-reproductor.md`.
+- **`node functions/migrar-seguridad.js --claves`** — cuando la versión
+  mínima en Play sea la de la auditoría. Antes NO: el APK viejo busca la
+  contraseña en el perfil y sus niños no podrían salir. 33 perfiles.
 - `firebase deploy --only hosting` — `eliminar-cuenta.html` sigue sin subir.
 - `node reparar-duenos.js --borrar-huerfanos` — 3 documentos huérfanos en
   `uso_diario`.
 - Un perfil liberado no se puede reabrir desde una cuenta de niño nueva
   (`uid_nino` se queda en null tras volver a vincular).
-- `14-17 años` no tiene canales en `cat_6` ni `cat_10`.
 - Ficha de Play: nombre, descripciones, capturas, gráfico destacado.
 - Registrar el tercer SHA-1 (Play App Signing) tras el primer AAB.
 - Crear `premium_mensual` / `premium_anual` y probar una compra real.

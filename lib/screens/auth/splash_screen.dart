@@ -222,6 +222,12 @@ class _SplashScreenState extends State<SplashScreen>
         // `null` = no se pudo averiguar. NO es lo mismo que "ya no vale".
         bool? sigueValiendo;
 
+        // El padre que dice el perfil AHORA. Lo guardado en el teléfono
+        // puede ser viejo (perfil liberado y vuelto a vincular), y con él el
+        // uso del niño se escribía a nombre de quien ya no es su padre
+        // (auditoría M-6). Si no se pudo leer, se usa lo guardado.
+        String? padreActual;
+
         try {
           final nino = await FirestoreService.obtenerNino(
             ninoGuardado['idNino']!,
@@ -235,6 +241,7 @@ class _SplashScreenState extends State<SplashScreen>
             sigueValiendo = false;                    // quedó desvinculado
           } else {
             sigueValiendo = nino['activo'] == true;
+            padreActual = nino['id_padre']?.toString();
           }
         } catch (e) {
           // Un permiso denegado SÍ es una respuesta: este teléfono ya no es
@@ -258,7 +265,7 @@ class _SplashScreenState extends State<SplashScreen>
               ChildHomeScreen(
                 ninoId: ninoGuardado['idNino']!,
                 nombreNino: ninoGuardado['nombreNino']!,
-                padreId: ninoGuardado['idPadre']!,
+                padreId: padreActual ?? ninoGuardado['idPadre']!,
                 nombrePadre: ninoGuardado['nombrePadre']!,
                 parentEmail: ninoGuardado['parentEmail'] ?? '',
               ),

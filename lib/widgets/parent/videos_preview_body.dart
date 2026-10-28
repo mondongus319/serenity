@@ -63,6 +63,13 @@ class VideosPreviewBody extends StatefulWidget {
   final void Function(Map<String, dynamic> video) onQuitar;
   final void Function(Map<String, dynamic> video) onRestaurar;
 
+  /// Deja pasar un video que atrapó el filtro de palabras.
+  final void Function(Map<String, dynamic> video) onPermitir;
+
+  /// El video que el niño está viendo ahora mismo, o `null` si no tiene la
+  /// app abierta.
+  final String? videoActual;
+
   const VideosPreviewBody({
     super.key,
     required this.nombreNino,
@@ -78,6 +85,8 @@ class VideosPreviewBody extends StatefulWidget {
     required this.onReordenarFijados,
     required this.onQuitar,
     required this.onRestaurar,
+    required this.onPermitir,
+    this.videoActual,
   });
 
   @override
@@ -86,7 +95,7 @@ class VideosPreviewBody extends StatefulWidget {
 
 /// De dónde salió cada video. Reemplaza a los grupos de la versión anterior:
 /// la misma información, pero como filtro en vez de como secciones enormes.
-enum _Origen { todos, catalogo, canales, youtubers, quitados }
+enum _Origen { todos, catalogo, canales, youtubers, quitados, filtrados }
 
 String _idDe(Map<String, dynamic> v) => (v['video_id'] ?? '').toString();
 
@@ -108,6 +117,10 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
       _filtro = _Origen.todos;
     }
     // Se devolvió el último quitado: su pestaña desaparece.
+    if (_filtro == _Origen.filtrados &&
+        (widget.datos?.filtrados.isEmpty ?? true)) {
+      _filtro = _Origen.todos;
+    }
     if (_filtro == _Origen.quitados &&
         (widget.datos?.quitados.isEmpty ?? true)) {
       _filtro = _Origen.todos;
@@ -159,6 +172,8 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
         return orden.where((v) => v['origen'] == 'youtuber').toList();
       case _Origen.quitados:
         return d.quitados;
+      case _Origen.filtrados:
+        return d.filtrados;
       case _Origen.todos:
         // ── POR QUÉ NO ES `d.todos` ──────────────────────────────────
         //
@@ -269,7 +284,7 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
 
     // Si el padre quitó TODOS, no es que no haya videos: tiene que poder
     // llegar a la pestaña de quitados para devolverlos.
-    if (d.vacio && d.quitados.isEmpty) {
+    if (d.vacio && d.quitados.isEmpty && d.filtrados.isEmpty) {
       return const _Mensaje(
         icono: Icons.video_library_outlined,
         texto: 'Aún no hay videos para estas categorías y esta edad.\n\n'
@@ -280,6 +295,12 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
     final orden = _ordenDe(d);
     final enTodos = _filtro == _Origen.todos;
     final enQuitados = _filtro == _Origen.quitados;
+    final enFiltrados = _filtro == _Origen.filtrados;
+
+    // Lo que está viendo el niño, si está en esta lista.
+    final viendo = widget.videoActual == null
+        ? null
+        : orden.where((v) => _idDe(v) == widget.videoActual).firstOrNull;
 
     // Los acomodados por el padre ya vienen arriba del todo en `orden`
     // (`aplicarEdicionDelPadre`): son el tramo inicial.
@@ -294,13 +315,14 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
         _FiltroOrigen(
           orden: orden,
           quitados: d.quitados.length,
+          filtrados: d.filtrados.length,
           activo: _filtro,
           onCambiar: _cambiarFiltro,
         ),
 
         // Que el padre VEA la prioridad que tienen sus canales. Es una
         // función de pago: si no se nota, siente que pagó por nada.
-        if (d.canalesPadre.isNotEmpty && !enQuitados) ...[
+        if (d.canalesPadre.isNotEmpty && !enQuitados && !enFiltrados) ...[
           const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -331,16 +353,33 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
         Expanded(
           child: lista.isEmpty
               ? _Mensaje(
-                  icono: enQuitados
+                  icono: enQuitados || enFiltrados
                       ? Icons.check_circle_outline_rounded
                       : Icons.filter_alt_off_outlined,
                   texto: enQuitados
                       ? 'No has quitado ningún video.'
-                      : 'No hay videos de este origen.',
+                      : enFiltrados
+                          ? 'Tus palabras no sacaron ningún video.'
+                          : 'No hay videos de este origen.',
                 )
               : CustomScrollView(
                   controller: _scroll,
                   slivers: [
+                    if (enTodos && viendo != null)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                        sliver: SliverToBoxAdapter(
+                          child: _Viendo(
+                            titulo: (viendo['titulo'] ?? '').toString(),
+                            nombreNino: widget.nombreNino,
+                          ),
+                        ),
+                      ),
+                    if (enFiltrados)
+                      const SliverPadding(
+                        padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+                        sliver: SliverToBoxAdapter(child: _PistaFiltrados()),
+                      ),
                     if (enTodos)
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
@@ -362,7 +401,8 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
                                 (_, i) => _fila(lista[i],
                                     fijado: fijadosSet.contains(
                                         _idDe(lista[i])),
-                                    enQuitados: enQuitados),
+                                    enQuitados: enQuitados,
+                                    enFiltrados: enFiltrados),
                                 childCount: lista.length,
                               ),
                             ),
@@ -408,8 +448,21 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
     Map<String, dynamic> v, {
     required bool fijado,
     bool enQuitados = false,
+    bool enFiltrados = false,
     int? indiceArrastre,
   }) {
+    if (enFiltrados) {
+      final palabra = widget.datos?.palabraQueLoFiltra(v) ?? '';
+      return _TarjetaVideo(
+        key: ValueKey('fl_${_idDe(v)}'),
+        video: v,
+        apagada: true,
+        nota: 'Filtrado por "$palabra"',
+        colorNota: _kRojoQuitar,
+        onTap: () => widget.onAbrirVideo(v),
+        onRestaurar: () => widget.onPermitir(v),
+      );
+    }
     if (enQuitados) {
       return _TarjetaVideo(
         key: ValueKey('q_${_idDe(v)}'),
@@ -423,6 +476,7 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
     final tarjeta = _TarjetaVideo(
       video: v,
       fijado: fijado,
+      nota: _idDe(v) == widget.videoActual ? '▶ Viendo ahora' : null,
       asa: indiceArrastre == null
           ? null
           : ReorderableDragStartListener(
@@ -479,12 +533,14 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
 class _FiltroOrigen extends StatelessWidget {
   final List<Map<String, dynamic>> orden;
   final int quitados;
+  final int filtrados;
   final _Origen activo;
   final void Function(_Origen) onCambiar;
 
   const _FiltroOrigen({
     required this.orden,
     required this.quitados,
+    required this.filtrados,
     required this.activo,
     required this.onCambiar,
   });
@@ -505,6 +561,8 @@ class _FiltroOrigen extends StatelessWidget {
         [_Origen.youtubers, 'Youtubers', youtubers, const Color(0xFFFF9800)],
       if (quitados > 0)
         [_Origen.quitados, 'Quitados', quitados, _kRojoQuitar],
+      if (filtrados > 0)
+        [_Origen.filtrados, 'Filtrados', filtrados, _kRojoQuitar],
     ];
 
     return SizedBox(
@@ -727,6 +785,80 @@ class _Pista extends StatelessWidget {
   }
 }
 
+/// "Ahora está viendo…": el video en el que va el niño, y cómo mandarle uno
+/// justo después.
+class _Viendo extends StatelessWidget {
+  final String titulo;
+  final String nombreNino;
+
+  const _Viendo({required this.titulo, required this.nombreNino});
+
+  @override
+  Widget build(BuildContext context) {
+    const verde = Color(0xFF4ADE80);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: verde.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: verde.withOpacity(0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.play_circle_fill_rounded, size: 20, color: verde),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$nombreNino está viendo ahora',
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: verde,
+                  ),
+                ),
+                Text(
+                  titulo,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.poppins(
+                    fontSize: 11.5,
+                    color: AppColors.textPearl,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Desliza → un video para que le salga justo después.',
+                  style: GoogleFonts.poppins(
+                    fontSize: 10,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Qué es la pestaña de filtrados y qué hace el botón.
+class _PistaFiltrados extends StatelessWidget {
+  const _PistaFiltrados();
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      'Estos videos los sacaron tus palabras bloqueadas. Toca ↺ en los que '
+      'sí quieras que vea.',
+      style: GoogleFonts.poppins(fontSize: 11, color: AppColors.textMuted),
+    );
+  }
+}
+
 class _Asa extends StatelessWidget {
   const _Asa();
 
@@ -806,6 +938,10 @@ class _TarjetaVideo extends StatelessWidget {
   /// Un video quitado se ve atenuado.
   final bool apagada;
 
+  /// Una línea bajo el título: "▶ Viendo ahora", "Filtrado por …".
+  final String? nota;
+  final Color colorNota;
+
   const _TarjetaVideo({
     super.key,
     required this.video,
@@ -814,6 +950,8 @@ class _TarjetaVideo extends StatelessWidget {
     this.onRestaurar,
     this.asa,
     this.apagada = false,
+    this.nota,
+    this.colorNota = const Color(0xFF4ADE80),
   });
 
   String _duracion(int segundos) {
@@ -934,6 +1072,19 @@ class _TarjetaVideo extends StatelessWidget {
                       color: AppColors.textPearl,
                     ),
                   ),
+                  if (nota != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      nota!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: colorNota,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 5),
                   Row(
                     children: [

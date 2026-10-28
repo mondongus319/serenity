@@ -3,8 +3,109 @@
 Fecha: 22 de octubre de 2026.
 Alcance: `firestore.rules`, `lib/`, `functions/`, y las pruebas existentes.
 
-> **Estado: terminado.** Ningún hallazgo está arreglado: los arreglos son
-> propuestas, a decidir.
+> **Estado (22-10-2026): funciones y reglas DESPLEGADAS, `--plan` aplicado
+> (16 perfiles). Falta publicar la app y, después, `--claves` (33 perfiles
+> con la contraseña todavía en el perfil).**
+>
+> El primer `firebase deploy --only functions` falló en 14 de 15 funciones
+> con "container failed to start" y ningún error del código en los logs:
+> el módulo cargaba en limpio en 0,6 s. Era Google levantando 15 a la vez.
+> Por tandas salió a la primera. Si vuelve a pasar, no es el código.
+>
+> ⚠️ **Secuela: una función CREADA en un despliegue que falla queda sin
+> permiso público.** `validarClaveNino` nació en ese despliegue fallido y
+> la CLI nunca llegó a darle `allUsers → run.invoker`. La app recibía
+> `[firebase_functions/unauthenticated]` aunque hubiera sesión. Cómo se ve:
+> `curl -X POST .../validarClaveNino` devolvía **403 con una página HTML de
+> Google**, mientras `vincularNino` devolvía **401 con nuestro JSON**
+> ("Debes iniciar sesión"). Arreglo: `firebase functions:delete` y volver a
+> desplegarla, para que se cree limpia (un despliegue de actualización no
+> pone el permiso). El detalle de cada hallazgo, más abajo, describe el problema
+> tal como se encontró; lo que se hizo está en esta primera sección.
+
+## Estado de los arreglos
+
+Resultado tras los arreglos, todo contra el emulador:
+
+```
+pruebas-reglas:  137 pasaron · 0 fallaron   (antes: 93 · 20)
+flutter test:    9/9
+flutter analyze: 0 errores (los 2 warnings de siempre)
+functions:       cargan las 15; autoprueba de categorías OK
+```
+
+Además de los 60 ataques, el bloque F tiene ahora **24 casos "(legítimo)"**:
+lo que tiene que seguir funcionando con las reglas nuevas (el reinicio de
+medianoche del tiempo, crear perfil + contraseña en un lote, el padre que
+agrega y apaga un canal, otra cuenta en el mismo teléfono, el mes nuevo de
+uso…). Un arreglo que rompe el uso normal no es un arreglo.
+
+| Hallazgo | Qué se hizo | Dónde |
+|---|---|---|
+| **C-1** canal propio | `canales.create` exige que el perfil sea de quien crea y que `uid_nino` coincida; `update` no cambia de niño. El cliente además descarta canales de otro padre | reglas · `videos_nino_service.dart` |
+| **A-1** tiempo | Mismo día: el consumo solo sube y los avisos no se tocan. La fecha solo avanza, como mucho hasta mañana (UTC) | reglas |
+| **A-2** contraseña | Vive en `ninos/{id}/privado/clave`, que solo lee el padre. Se valida en el servidor (`validarClaveNino`), con tope de 10 fallos cada 15 min | reglas · `index.js` · `firestore_service.dart` · tarjeta del padre · `migrar-seguridad.js` |
+| **A-3** Premium | `recalcularAccesoHijos` copia `plan_premium` y su vencimiento al perfil; el niño lo lee de ahí (`esPremiumParaNino`). Solo el servidor lo escribe | `index.js` · `premium_service.dart` · reglas |
+| **M-1** perfil sin vincular | Solo lo lee el teléfono que lo creó (queda abierto para los del APK viejo, sin `uid_nino`) | reglas |
+| **M-2 / M-3** uso diario | `create` exige que coincida con el perfil: id del documento, `id_padre`, y que escriba su padre o su teléfono | reglas |
+| **M-4** sesiones | El id lleva el uid (`{device}_{tipo}_{uid}`) y solo el dueño actualiza. `notificarAlPadre` manda a cada teléfono solo a su sesión más reciente | reglas · `firestore_service.dart` · `index.js` |
+| **M-5** galería | El niño elige sus youtubers (hasta 50), salvo que el padre los apague | reglas |
+| **M-6** `id_padre` guardado | Al reabrir se usa el `id_padre` que trae el perfil | `splash_screen.dart` |
+| **M-7** lista vacía muda | El provider guarda el error y las dos pantallas lo muestran | `parent_provider.dart` · cuerpos |
+| **M-8** cuota | 60 canales sin caché por cuenta y día | `index.js` |
+| **B-1** valores al crear | El perfil nace sin categorías ni campos del plan | reglas |
+| **B-2** `tiempo_uso` | Solo el uid propio; el niño dejó de escribir ahí (nadie lo lee) | reglas · `child_home_screen.dart` |
+| **B-3** fuerza bruta | 20 intentos de vinculación por cuenta y hora | `index.js` |
+| **B-4** notificaciones | `deviceId` y token se piden por separado | `role_selection_screen.dart` |
+| **B-5** reporte | Cada mes se lee aislado | `uso_service.dart` |
+| **B-6** log | El token FCM ya no se imprime | `notification_service.dart` |
+| **Nuevo** | `serviceAccountKey.json` se subía con cada despliegue de funciones: ahora está en el `ignore` de `firebase.json` | `firebase.json` |
+| B-7, B-8 | Sin cambios: B-7 es una decisión consciente; B-8 es un renombrado sin efecto en el comportamiento | — |
+
+### ⚠️ Orden de despliegue — importa
+
+1. **`firebase deploy --only functions`** — primero: la app nueva valida
+   la contraseña con `validarClaveNino`, y sin ella nadie sale de su perfil.
+2. **`node functions/migrar-seguridad.js --plan`** — copia el plan a los
+   hijos ya existentes. Sin esto, A-3 solo se arregla cuando el plan de cada
+   padre cambie. (Sin bandera, el script solo cuenta.)
+3. **`firebase deploy --only firestore:rules`** — compatible con el APK
+   viejo: sigue leyendo la contraseña del perfil porque todavía está ahí.
+   Lo único que el APK viejo pierde es crear una sesión **nueva** (las
+   existentes siguen) y escribir en `tiempo_uso` desde el niño.
+4. **Publicar la app.**
+5. **`node functions/migrar-seguridad.js --claves`** — SOLO cuando la
+   versión mínima en Play Console sea la nueva. Es lo que borra la
+   contraseña del perfil; el APK viejo la busca ahí y, sin ella, sus niños
+   no podrían salir del perfil. Hasta este paso, **A-2 sigue abierto para
+   los perfiles que ya existían**.
+
+### Lo que sigue abierto, a sabiendas
+
+- **A-1, un día de margen.** El niño puede adelantar `limite_fecha` UN día
+  para reiniciar antes de tiempo (como mucho, el doble de tiempo un día).
+  Cerrarlo del todo exige que el reinicio de medianoche lo haga el
+  servidor. El margen existe porque el servidor va en UTC y un teléfono en
+  otra zona horaria ya puede estar en "mañana".
+- **Familia de una sola cuenta.** Si el niño usa la cuenta del padre, para
+  las reglas ES el padre: puede todo lo que puede el padre. No tiene
+  arreglo en reglas; es la razón de ser de las cuentas separadas.
+- **Sin conexión, el niño con CUENTA PROPIA no sale de su perfil con
+  contraseña** (A-2): la comprobación es del servidor. Antes funcionaba sin
+  red porque el teléfono tenía el hash — que era justo el problema.
+  En la familia de **una sola cuenta** sí funciona sin red: ese teléfono es
+  el padre y puede leer la contraseña, así que si el servidor no responde se
+  compara en el teléfono con lo que haya en caché
+  (`_validarEnEsteTelefono`). La caché se llena en la primera comprobación
+  en línea. Probado en el emulador (bloque A, casos "una cuenta").
+- **M-1 para perfiles sin `uid_nino`** (APK viejo) y para los **liberados**
+  (`liberarPerfilesDelDispositivo` pone `uid_nino: null`): siguen legibles
+  por quien conozca su id. Se cierra al quitar la rama transitoria.
+- **App Check** sigue sin configurar. Los topes de B-3 y M-8 son por cuenta;
+  con App Check serían además por app legítima.
+- **`migrar-seguridad.js` no se probó.** Escribe en producción y la regla de
+  esta auditoría prohíbe tocarla. Por defecto solo cuenta: correrlo sin
+  bandera primero es la prueba.
 
 ## Método
 

@@ -9,6 +9,10 @@ class ChildrenListBody extends StatelessWidget {
   final String nombrePadre;
   final List<dynamic> ninos;
   final bool isLoading;
+
+  /// Por qué no se pudo cargar la lista. Se muestra en vez del "no hay
+  /// niños", que en ese caso sería mentira.
+  final String? error;
   final VoidCallback onBack;
   final VoidCallback onCambiarRol;
   final VoidCallback onAgregarNino;
@@ -30,6 +34,7 @@ class ChildrenListBody extends StatelessWidget {
     required this.nombrePadre,
     required this.ninos,
     required this.isLoading,
+    this.error,
     required this.onBack,
     required this.onCambiarRol,
     required this.onAgregarNino,
@@ -68,6 +73,7 @@ class ChildrenListBody extends StatelessWidget {
                     nombrePadre: nombrePadre,
                     ninos: ninos,
                     isLoading: isLoading,
+                    error: error,
                     onAgregarNino: onAgregarNino,
                     onSeleccionarNino: onSeleccionarNino,
                   ),
@@ -268,6 +274,10 @@ class ListCard extends StatelessWidget {
   final String nombrePadre;
   final List<dynamic> ninos;
   final bool isLoading;
+
+  /// Por qué no se pudo cargar la lista. Se muestra en vez del "no hay
+  /// niños", que en ese caso sería mentira.
+  final String? error;
   final VoidCallback onAgregarNino;
   final void Function(Map<String, dynamic>) onSeleccionarNino;
 
@@ -275,6 +285,7 @@ class ListCard extends StatelessWidget {
     required this.nombrePadre,
     required this.ninos,
     required this.isLoading,
+    this.error,
     required this.onAgregarNino,
     required this.onSeleccionarNino,
   });
@@ -389,7 +400,7 @@ class ListCard extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Text(
-              'No hay niños vinculados',
+              error != null ? 'No pudimos cargar los perfiles' : 'No hay niños vinculados',
               style: GoogleFonts.poppins(
                 color: AppColors.textMuted,
                 fontSize: 14,
@@ -398,7 +409,7 @@ class ListCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Agrega tu primer perfil',
+              error ?? 'Agrega tu primer perfil',
               style: GoogleFonts.poppins(
                 color: AppColors.textMuted.withOpacity(0.6),
                 fontSize: 12,

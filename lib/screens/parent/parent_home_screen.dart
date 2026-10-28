@@ -146,6 +146,9 @@ class _ParentHomeScreenState extends State<ParentHomeScreen>
           userName: parent.nombre.isNotEmpty ? parent.nombre : widget.userName,
           ninos: parent.ninos,
           isLoading: parent.isLoadingNinos,
+          error: parent.errorNinos,
+          onRefrescar: () =>
+              context.read<ParentProvider>().refrescarNinos(widget.userId),
           onSwitchProfile: () => Navigator.pushReplacement(
             context,
             MaterialPageRoute(

@@ -295,16 +295,16 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
 
   Future<void> _onTapPadres() async {
     try {
-      final results = await Future.wait(
-        [
-          DeviceIdService.getInstallationId(),
-          NotificationService.getToken(),
-        ],
-        eagerError: false,
-      ).catchError((_) => ['', '']);
-
-      final String deviceId = results.length > 0 ? results[0] : '';
-      final String fcmToken = results.length > 1 ? results[1] : '';
+      // Cada uno por su lado (auditoría B-4). Con un `Future.wait` y un
+      // `catchError` común, si fallaba el token se tiraba también el
+      // `deviceId`, que sí había llegado, y la sesión no se guardaba: el
+      // padre se quedaba sin notificaciones sin que nada lo dijera.
+      final futuroId = DeviceIdService.getInstallationId()
+          .catchError((Object _) => '');
+      final futuroToken =
+          NotificationService.getToken().catchError((Object _) => '');
+      final String deviceId = await futuroId;
+      final String fcmToken = await futuroToken;
 
       try {
         await FirestoreService.guardarSesion(

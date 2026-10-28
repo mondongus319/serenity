@@ -10,6 +10,11 @@ class ParentProvider extends ChangeNotifier {
   List<dynamic> ninos = [];
   bool isLoadingNinos = false;
 
+  /// Por qué la última carga de la lista falló, en palabras del usuario.
+  /// `null` si salió bien. Antes un `catch (_) {}` dejaba la lista vacía
+  /// —"No hay niños vinculados"— sin decir por qué (auditoría M-7).
+  String? errorNinos;
+
   // ═══════════════════════════════════════════════════════════════════════
   // UNA RECARGA PEDIDA NO SE TIRA A LA BASURA
   //
@@ -38,9 +43,13 @@ class ParentProvider extends ChangeNotifier {
     }
     isLoadingNinos = true;
     notifyListeners();
+    errorNinos = null;
     try {
       ninos = await FirestoreService.listarNinosPadre(userId);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('cargarNinos error: $e');
+      errorNinos = MensajesError.para(e);
+    }
     isLoadingNinos = false;
     notifyListeners();
 
@@ -48,6 +57,23 @@ class ParentProvider extends ChangeNotifier {
       _recargaPendiente = false;
       await cargarNinos(userId);
     }
+  }
+
+  /// Vuelve a leer la lista SIN pasar por "cargando".
+  ///
+  /// Es la del gesto de deslizar para refrescar. `cargarNinos` cambia la
+  /// lista por un círculo de carga mientras lee, y el gesto quedaría
+  /// colgando de algo que desapareció: aquí la lista se queda en pantalla y
+  /// se reemplaza al llegar la nueva.
+  Future<void> refrescarNinos(String userId) async {
+    try {
+      ninos = await FirestoreService.listarNinosPadre(userId);
+      errorNinos = null;
+    } catch (e) {
+      debugPrint('refrescarNinos error: $e');
+      errorNinos = MensajesError.para(e);
+    }
+    notifyListeners();
   }
 
   /// Los perfiles que se pueden abrir DESDE ESTE DISPOSITIVO en modo niño.
@@ -71,9 +97,13 @@ class ParentProvider extends ChangeNotifier {
     }
     isLoadingNinos = true;
     notifyListeners();
+    errorNinos = null;
     try {
       ninos = await FirestoreService.ninosAbriblesEnEsteDispositivo(uid);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('cargarNinosDelDispositivo error: $e');
+      errorNinos = MensajesError.para(e);
+    }
     isLoadingNinos = false;
     notifyListeners();
 

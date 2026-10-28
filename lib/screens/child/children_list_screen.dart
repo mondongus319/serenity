@@ -14,6 +14,7 @@ import '../../../../widgets/child/children_list_body.dart';
 import '../auth/role_selection_screen.dart';
 import '../auth/login_screen.dart';
 import '../../utils/sesion.dart';
+import '../../utils/mensajes_error.dart';
 
 class ChildrenListScreen extends StatefulWidget {
   final String padreId;
@@ -384,10 +385,26 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
       ),
     );
 
-    final valido =
-        await FirestoreService.validarPasswordNino(ninoId, password);
+    bool valido = false;
+    String? fallo;
+    try {
+      valido = await FirestoreService.validarPasswordNino(ninoId, password);
+    } catch (e) {
+      // Ya no se compara en el teléfono (auditoría A-2): sin red no hay
+      // respuesta, y eso no es lo mismo que "contraseña incorrecta".
+      debugPrint('validarPasswordNino error: $e');
+      fallo = e is DemasiadosIntentos
+          ? e.toString()
+          : MensajesError.para(e,
+              respaldo: 'No pudimos comprobar la contraseña. Revisa tu conexión.');
+    }
     if (!mounted) return;
     Navigator.pop(context);
+
+    if (fallo != null) {
+      await _mostrarDialogoError(titulo: 'No pudimos verificar', mensaje: fallo);
+      return;
+    }
 
     if (valido) {
       // ── UBICACIÓN: SE PIDE CON INSISTENCIA, PERO NO BLOQUEA ───────────
@@ -1054,6 +1071,7 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
           nombrePadre: widget.nombrePadre,
           ninos: parent.ninos,
           isLoading: parent.isLoadingNinos,
+          error: parent.errorNinos,
           onBack: () => Navigator.pop(context),
           onCambiarRol: cambiarRol,
           onAgregarNino: agregarNuevoNino,

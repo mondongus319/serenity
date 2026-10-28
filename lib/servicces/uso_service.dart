@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 /// ─────────────────────────────────────────────────────────────────────────────
@@ -242,14 +243,21 @@ class UsoService {
 
     final Map<String, int> porDia = {};
 
-    final docs = await Future.wait(
-      mesesNecesarios.map(
-        (mes) => _db.collection('uso_diario').doc('${ninoId}_$mes').get(),
-      ),
-    );
+    // Cada mes por separado (auditoría B-5): con un `Future.wait` pelado,
+    // un mes ilegible tumbaba el reporte de las dos semanas.
+    Future<DocumentSnapshot<Map<String, dynamic>>?> leer(String mes) async {
+      try {
+        return await _db.collection('uso_diario').doc('${ninoId}_$mes').get();
+      } catch (e) {
+        debugPrint('semanaDe: no se pudo leer $mes: $e');
+        return null;
+      }
+    }
+
+    final docs = await Future.wait(mesesNecesarios.map(leer));
 
     for (final doc in docs) {
-      if (!doc.exists) continue;
+      if (doc == null || !doc.exists) continue;
       final dias = doc.data()?['dias'];
       if (dias is! Map) continue;
       dias.forEach((clave, valor) {

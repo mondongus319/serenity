@@ -12,6 +12,10 @@ class ParentHomeBody extends StatelessWidget {
   final String userName;
   final List<dynamic> ninos;
   final bool isLoading;
+
+  /// Por qué no se pudo cargar la lista. Se muestra en vez del "no hay
+  /// niños", que en ese caso sería mentira.
+  final String? error;
   final VoidCallback onSwitchProfile;
   final VoidCallback onAddChild;
   final void Function(dynamic nino) onTapChild;
@@ -21,16 +25,23 @@ class ParentHomeBody extends StatelessWidget {
   /// debe quedar a un toque de distancia del gesto normal de entrar.
   final void Function(dynamic nino) onEliminarChild;
 
+  /// Deslizar hacia abajo para volver a leer la lista. Es lo que deja ver
+  /// los cambios que hizo el niño (su foto, por ejemplo) sin escuchar el
+  /// perfil todo el tiempo.
+  final Future<void> Function() onRefrescar;
+
 
   const ParentHomeBody({
     super.key,
     required this.userName,
     required this.ninos,
     required this.isLoading,
+    this.error,
     required this.onSwitchProfile,
     required this.onAddChild,
     required this.onTapChild,
     required this.onEliminarChild,
+    required this.onRefrescar,
   });
 
 
@@ -68,10 +79,12 @@ class ParentHomeBody extends StatelessWidget {
                 child: ChildrenCard(
                   ninos: ninos,
                   isLoading: isLoading,
+                    error: error,
                   userName: userName,
                   onAddChild: onAddChild,
                   onTapChild: onTapChild,
                   onEliminarChild: onEliminarChild,
+                  onRefrescar: onRefrescar,
                 ),
               ),
             ),
@@ -177,20 +190,31 @@ class HeaderIconButton extends StatelessWidget {
 class ChildrenCard extends StatelessWidget {
   final List<dynamic> ninos;
   final bool isLoading;
+
+  /// Por qué no se pudo cargar la lista. Se muestra en vez del "no hay
+  /// niños", que en ese caso sería mentira.
+  final String? error;
   final String userName;
   final VoidCallback onAddChild;
   final void Function(dynamic nino) onTapChild;
   final void Function(dynamic nino) onEliminarChild;
+
+  /// Deslizar hacia abajo para volver a leer la lista. Es lo que deja ver
+  /// los cambios que hizo el niño (su foto, por ejemplo) sin escuchar el
+  /// perfil todo el tiempo.
+  final Future<void> Function() onRefrescar;
 
 
   const ChildrenCard({
     super.key,
     required this.ninos,
     required this.isLoading,
+    this.error,
     required this.userName,
     required this.onAddChild,
     required this.onTapChild,
     required this.onEliminarChild,
+    required this.onRefrescar,
   });
 
 
@@ -319,12 +343,29 @@ class ChildrenCard extends StatelessWidget {
                       strokeWidth: 2.5,
                     ),
                   )
-                : ninos.isEmpty
-                    // ✅ FIX: se quita "const" para que este widget se
-                    // reconstruya en cada rebuild y lea los colores
-                    // actualizados de AppColors al cambiar el tema.
-                    ? EmptyState()
+                : RefreshIndicator(
+                    onRefresh: onRefrescar,
+                    color: AppColors.accentCyan,
+                    backgroundColor: AppColors.bgCard,
+                    child: ninos.isEmpty
+                    // El vacío también se puede deslizar: es justo cuando más
+                    // sirve refrescar (el hijo que se acaba de vincular).
+                    ? LayoutBuilder(
+                        builder: (context, caja) => SingleChildScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          child: SizedBox(
+                            height: caja.maxHeight,
+                            // ✅ FIX: se quita "const" para que este widget se
+                            // reconstruya en cada rebuild y lea los colores
+                            // actualizados de AppColors al cambiar el tema.
+                            child: EmptyState(error: error),
+                          ),
+                        ),
+                      )
                     : ListView.builder(
+                        // Con dos o tres hijos la lista no llena la tarjeta, y
+                        // sin esto no se podría deslizar para refrescar.
+                        physics: const AlwaysScrollableScrollPhysics(),
                         itemCount: ninos.length,
                         itemBuilder: (context, index) {
                           final nino = ninos[index];
@@ -345,6 +386,7 @@ class ChildrenCard extends StatelessWidget {
                           );
                         },
                       ),
+                  ),
           ),
         ],
       ),
@@ -420,7 +462,8 @@ class AddChildButton extends StatelessWidget {
 
 
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key});
+  final String? error;
+  const EmptyState({super.key, this.error});
 
 
   @override
@@ -448,7 +491,7 @@ class EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Text(
-            'No hay niños vinculados aún',
+            error != null ? 'No pudimos cargar los perfiles' : 'No hay niños vinculados aún',
             style: GoogleFonts.poppins(
               fontSize: 13,
               color: AppColors.textMuted,
@@ -456,7 +499,7 @@ class EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Toca el botón para agregar uno',
+            error ?? 'Toca el botón para agregar uno',
             style: GoogleFonts.poppins(
               fontSize: 11,
               color: AppColors.textSoft,
@@ -474,6 +517,11 @@ class DarkChildTile extends StatelessWidget {
   final String fechaNacimiento;
   final bool activo;
   /// La foto que eligió el niño. El padre ve la misma que él.
+  ///
+  /// Sale de la lista, que se carga una vez: si el niño la cambia, el padre
+  /// la ve al deslizar hacia abajo para refrescar. Escucharla en vivo
+  /// costaría una lectura cada minuto por hijo, porque el perfil del niño se
+  /// escribe cada minuto con el contador de tiempo.
   final String? avatarId;
   final VoidCallback onTap;
   final VoidCallback onEliminar;

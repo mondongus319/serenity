@@ -17,6 +17,14 @@ import '../utils/mensajes_error.dart';
 import 'premium_service.dart';
 
 
+/// `validarClaveNino` cortó por demasiados fallos seguidos.
+class DemasiadosIntentos implements Exception {
+  const DemasiadosIntentos();
+  @override
+  String toString() =>
+      'Demasiados intentos. Espera unos minutos y vuelve a probar.';
+}
+
 class FirestoreService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
@@ -232,6 +240,7 @@ class FirestoreService {
     //    `eliminarNino`. Antes solo se ponían en `activo: false`.
     for (final doc in ninosSnap.docs) {
       batch.update(doc.reference, _camposVaciadosDelNino());
+      batch.delete(_clavePrivada(doc.id));
     }
 
     await batch.commit();
@@ -311,17 +320,24 @@ class FirestoreService {
       };
     }
 
-    final doc = await _db.collection('ninos').add({
-      'nombre': nombre,
-      'uid_nino': uidDispositivo,
-      'fecha_nacimiento': fechaNacimiento,
-      'rango_edad': rangoEdad,
-      'codigo_vinculacion': codigo,
+    // El perfil y su contraseña en UN lote: si se escribieran por separado y
+    // fallara el segundo, quedaría un perfil sin contraseña con la que salir.
+    // Las reglas de `privado/` usan `getAfter` justo por esto.
+    final doc = _db.collection('ninos').doc();
+    final lote = _db.batch();
+    lote.set(_clavePrivada(doc.id), {
       'password_hash': hashPassword(password),
       // Copia legible para que el padre pueda recordarla si se le olvida.
       // Ver la nota larga en [cambiarPasswordNino] sobre por qué se guarda
       // así y qué NO debe guardarse nunca de esta forma.
       'password_visible': password,
+    });
+    lote.set(doc, {
+      'nombre': nombre,
+      'uid_nino': uidDispositivo,
+      'fecha_nacimiento': fechaNacimiento,
+      'rango_edad': rangoEdad,
+      'codigo_vinculacion': codigo,
       'activo': false,
       'id_padre': null,
       'fecha_vinculacion': null,
@@ -332,19 +348,92 @@ class FirestoreService {
       'youtubers_seleccionados': <String>[],
       'creado_en': FieldValue.serverTimestamp(),
     });
+    await lote.commit();
 
 
     return {'success': true, 'id': doc.id, 'codigo': codigo};
   }
 
 
+  /// Comprueba la contraseña del perfil EN EL SERVIDOR (auditoría A-2).
+  ///
+  /// Antes el teléfono leía el hash del perfil y comparaba aquí. Eso exigía
+  /// que el niño pudiera leer el hash —y la copia legible—, y con 4 dígitos
+  /// cualquier hash se rompe en segundos. Ahora la contraseña vive en
+  /// `privado/`, que el niño no lee, y la compara `validarClaveNino`, que
+  /// además corta tras 10 fallos.
+  ///
+  /// ── SIN CONEXIÓN, Y CON UNA SOLA CUENTA PARA LA FAMILIA ───────────────
+  ///
+  /// Muchas familias no le dan cuenta propia al niño: su teléfono usa la del
+  /// padre. Ahí ese teléfono ES el padre y tiene derecho a leer la
+  /// contraseña, así que esconderla no protege nada — y exigir el servidor
+  /// sí rompía algo que antes funcionaba: sin internet, el niño no salía de
+  /// su perfil. Si el servidor no responde y la cuenta del teléfono es la
+  /// dueña del perfil, se compara aquí, con lo que Firestore tenga en caché.
+  ///
+  /// Con cuenta propia del niño no hay respaldo: sin red no se puede
+  /// comprobar, y quien llama ya distingue "no hay red" de "contraseña
+  /// incorrecta".
+  ///
+  /// Lanza si no se pudo comprobar (red, permiso). Devuelve `false` si la
+  /// contraseña no coincide.
   static Future<bool> validarPasswordNino(
       String ninoId, String password) async {
-    final doc = await _db.collection('ninos').doc(ninoId).get();
-    if (!doc.exists) return false;
-    final hash = doc.data()!['password_hash'] as String? ?? '';
-    return hash == hashPassword(password);
+    Map<String, dynamic> datos;
+    try {
+      final r = await FirebaseFunctions.instance
+          .httpsCallable('validarClaveNino')
+          .call({'ninoId': ninoId, 'clave': password});
+      datos = Map<String, dynamic>.from(r.data as Map);
+    } on FirebaseFunctionsException catch (e) {
+      // Un "no" del servidor es una respuesta: no se esquiva con la caché.
+      if (e.code == 'permission-denied' || e.code == 'unauthenticated') rethrow;
+      final local = await _validarEnEsteTelefono(ninoId, password);
+      if (local == null) rethrow;
+      return local;
+    }
+    if (datos['bloqueado'] == true) {
+      throw const DemasiadosIntentos();
+    }
+    final ok = datos['ok'] == true;
+    // Deja la contraseña en la caché para el respaldo sin red. Solo lo logra
+    // la cuenta del padre: con la del niño, las reglas lo rechazan y se ignora.
+    if (ok) _clavePrivada(ninoId).get().ignore();
+    return ok;
   }
+
+  /// El respaldo sin red. `null` = este teléfono no puede comprobarla
+  /// (no es la cuenta del padre, o no tiene la contraseña en caché).
+  static Future<bool?> _validarEnEsteTelefono(
+      String ninoId, String password) async {
+    try {
+      final perfil = (await _db.collection('ninos').doc(ninoId).get()).data();
+      final uid = _uidActual();
+      if (perfil == null || uid == null || perfil['id_padre'] != uid) {
+        return null;
+      }
+      final privado = (await _clavePrivada(ninoId).get()).data();
+      // El campo viejo del perfil, para los que aún no pasaron por
+      // `migrar-seguridad.js --claves`.
+      final hash = (privado?['password_hash'] ?? perfil['password_hash'] ?? '')
+          .toString();
+      if (hash.isEmpty) return null;
+      return hash == hashPassword(password);
+    } catch (e) {
+      debugPrint('validar sin red: $e');
+      return null;
+    }
+  }
+
+  /// Dónde vive la contraseña del perfil. Solo la lee el padre.
+  static DocumentReference<Map<String, dynamic>> _clavePrivada(String ninoId) =>
+      _db.collection('ninos').doc(ninoId).collection('privado').doc('clave');
+
+  /// La contraseña del perfil, en vivo, para la tarjeta del padre.
+  static Stream<DocumentSnapshot<Map<String, dynamic>>> streamClaveNino(
+          String ninoId) =>
+      _clavePrivada(ninoId).snapshots();
 
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -365,8 +454,11 @@ class FirestoreService {
   //
   // No abre una cuenta, ni protege datos personales, ni tiene dinero detrás:
   // es el pestillo del perfil de videos de un niño en el teléfono de la
-  // familia. Y las reglas de Firestore solo dejan leer el documento al padre
-  // dueño.
+  // familia. Y vive en `ninos/{id}/privado/clave`, que solo lee el padre.
+  //
+  // ⚠️ Antes vivía en el propio perfil, y este comentario decía que "solo lo
+  // lee el padre". Era falso: el teléfono del niño lee su perfil entero
+  // (auditoría A-2).
   //
   // **Nunca guardar así la contraseña de la cuenta del padre.** Esa la
   // maneja Firebase Auth, que la guarda hasheada y salada, y ahí sí hay un
@@ -449,11 +541,52 @@ class FirestoreService {
     required String ninoId,
     required List<String> fijados,
     required Set<String> ocultos,
+    Set<String>? permitidos,
   }) async {
     await _db.collection('ninos').doc(ninoId).update({
       'videos_fijados': fijados,
       'videos_ocultos': ocultos.toList(),
+      if (permitidos != null) 'videos_permitidos': permitidos.toList(),
     });
+  }
+
+  /// Las palabras que el padre no quiere en los títulos de este niño.
+  ///
+  /// Se limpian aquí y no en la pantalla: minúsculas, sin espacios de más,
+  /// sin repetidas, y con tope (30 palabras de hasta 40 letras). El filtro
+  /// recorre todos los títulos con cada una, y una lista sin fin lo haría
+  /// lento en un teléfono modesto.
+  static Future<void> guardarPalabrasBloqueadas({
+    required String ninoId,
+    required List<String> palabras,
+  }) async {
+    final limpias = <String>[];
+    for (final p in palabras) {
+      final l = p.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (l.isEmpty || l.length > 40 || limpias.contains(l)) continue;
+      limpias.add(l);
+      if (limpias.length == 30) break;
+    }
+    await _db
+        .collection('ninos')
+        .doc(ninoId)
+        .update({'palabras_bloqueadas': limpias});
+  }
+
+  /// En qué video va el niño, para la vista previa del padre.
+  ///
+  /// Una escritura por video (cada pocos minutos), no por segundo. Si falla
+  /// no pasa nada: el padre deja de ver el indicador, el niño sigue viendo.
+  static Future<void> reportarVideoActual(String ninoId, String videoId) async {
+    if (videoId.isEmpty) return;
+    try {
+      await _db.collection('ninos').doc(ninoId).update({
+        'video_actual': videoId,
+        'video_actual_en': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('reportarVideoActual: $e');
+    }
   }
 
   static Future<void> cambiarPasswordNino({
@@ -465,11 +598,19 @@ class FirestoreService {
       throw ArgumentError('La contraseña no puede estar vacía');
     }
 
-    await _db.collection('ninos').doc(ninoId).update({
+    final lote = _db.batch();
+    lote.set(_clavePrivada(ninoId), {
       'password_hash': hashPassword(limpia),
       'password_visible': limpia,
+    }, SetOptions(merge: true));
+    // Y fuera del perfil, por si era uno de antes de la migración: ahí la
+    // lee el teléfono del niño.
+    lote.update(_db.collection('ninos').doc(ninoId), {
+      'password_hash': FieldValue.delete(),
+      'password_visible': FieldValue.delete(),
       'password_actualizada_en': FieldValue.serverTimestamp(),
     });
+    await lote.commit();
   }
 
 
@@ -595,10 +736,12 @@ class FirestoreService {
   /// revisa ese campo al arrancar y, si no está activo, limpia la sesión
   /// guardada y lo devuelve a la pantalla de selección.
   static Future<void> eliminarNino(String ninoId) async {
-    await _db
-        .collection('ninos')
-        .doc(ninoId)
-        .set(_camposVaciadosDelNino(), SetOptions(merge: true));
+    final lote = _db.batch();
+    lote.set(_db.collection('ninos').doc(ninoId), _camposVaciadosDelNino(),
+        SetOptions(merge: true));
+    // La contraseña ya no vive en el perfil: vaciar el perfil no la borraba.
+    lote.delete(_clavePrivada(ninoId));
+    await lote.commit();
 
     await _borrarUsoDiarioDeNinos({ninoId});
   }
@@ -1109,8 +1252,7 @@ class FirestoreService {
     //
     // Y se filtra al LEER, nunca borrando: la selección del papá sigue
     // guardada en Firestore y vuelve sola cuando renueve.
-    final padreId = data['id_padre']?.toString() ?? '';
-    final esPremium = await PremiumService.esPremium(padreId);
+    final esPremium = await PremiumService.esPremiumParaNino(data);
 
     final ids = CatalogoCategorias.filtrarSegunPlan(
       idsCrudos.map((e) => e.toString()).toList(),
@@ -1180,8 +1322,7 @@ class FirestoreService {
     final ids =
         crudos.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
 
-    final padreId = data['id_padre']?.toString() ?? '';
-    final esPremium = await PremiumService.esPremium(padreId);
+    final esPremium = await PremiumService.esPremiumParaNino(data);
 
     // Recorta sin borrar: la selección completa sigue en Firestore.
     return CatalogoCategorias.limitarYoutubersSegunPlan(
@@ -1283,17 +1424,36 @@ class FirestoreService {
   }
 
 
-  final videosSnap = await _db
-      .collection('videos_youtubers')
-      .where('activo', isEqualTo: true)
-      .get();
+  // ── SOLO LOS VIDEOS DE SUS YOUTUBERS ──────────────────────────────────
+  //
+  // Esto leía la colección ENTERA (`activo == true`, 622 videos el
+  // 23-10-2026) y filtraba aquí, en el teléfono. Un niño con un solo
+  // youtuber pagaba 622 lecturas en cada carga de su lista; ahora paga las
+  // ~25 de ese youtuber. Medido antes del cambio: los 622 llevan
+  // `canal_youtuber_id`, así que la consulta no pierde ninguno, y la
+  // combinación `activo` + `in` no necesita índice compuesto.
+  //
+  // De a 30 porque ese es el tope de `whereIn` en Firestore.
+  final videosDocs = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+  for (int i = 0; i < idsCompletos.length; i += 30) {
+    final lote = idsCompletos.sublist(
+      i,
+      i + 30 > idsCompletos.length ? idsCompletos.length : i + 30,
+    );
+    final snap = await _db
+        .collection('videos_youtubers')
+        .where('activo', isEqualTo: true)
+        .where('canal_youtuber_id', whereIn: lote)
+        .get();
+    videosDocs.addAll(snap.docs);
+  }
 
 
   final List<Map<String, dynamic>> resultado = [];
   final Set<String> idsAgregados = {};
 
 
-  for (final d in videosSnap.docs) {
+  for (final d in videosDocs) {
     final data = d.data();
 
 
@@ -1612,9 +1772,13 @@ class FirestoreService {
       data['device_token'] = deviceToken;
     }
 
+    // El uid va en el id (auditoría M-4): las reglas solo dejan actualizar
+    // la sesión a su dueño, y así dos cuentas en el mismo teléfono no se
+    // pisan. Quién recibe los avisos de un teléfono lo decide
+    // `notificarAlPadre`: la sesión más reciente de ese token.
     await _db
         .collection('sesiones')
-        .doc('${deviceId}_$tipoUsuario')
+        .doc('${deviceId}_${tipoUsuario}_$idUsuario')
         .set(data, SetOptions(merge: true));
   }
 

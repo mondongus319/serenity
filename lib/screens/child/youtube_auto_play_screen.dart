@@ -114,6 +114,11 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   /// de Canales desaparece y los videos de youtubers salen de la lista.
   bool _youtubersHabilitados = true;
 
+  /// Los fijados de la última vez. Al llegar una lista nueva, los que no
+  /// estaban son los que el padre acaba de mandar "de primero": van justo
+  /// después del video en pantalla (`fusionarEnCurso`, `subirTrasActual`).
+  Set<String> _fijadosPrevios = const {};
+
   /// El video que sonaba cuando dejó de estar permitido. Se le dejó
   /// terminar (ver `fusionarEnCurso`); en cuanto el niño pasa a otro, se
   /// saca de la lista para que no pueda volver a él deslizando hacia atrás.
@@ -167,6 +172,7 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _iniciarControladores();
     _armarVigia();
+    FirestoreService.reportarVideoActual(widget.ninoId, _idActivo);
     searchController.addListener(onSearchChanged);
     _escucharCambiosDelPadre();
   }
@@ -191,6 +197,7 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       // exactamente estos datos hace un instante.
       if (_huellaCargada == null) {
         _huellaCargada = huella;
+        _fijadosPrevios = VideosNinoService.idsDe(data['videos_fijados']).toSet();
         return;
       }
 
@@ -227,7 +234,10 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
         '|${FirestoreService.youtubersHabilitados(data)}'
         // Los fijados en SU orden (sin ordenar): reordenar es un cambio.
         '|${VideosNinoService.idsDe(data['videos_fijados']).join(',')}'
-        '|${lista('videos_ocultos').join(',')}';
+        '|${lista('videos_ocultos').join(',')}'
+        // El filtro de palabras del padre y los videos que dejó pasar.
+        '|${lista('palabras_bloqueadas').join(',')}'
+        '|${lista('videos_permitidos').join(',')}';
   }
 
   /// Rehace la lista con las categorías nuevas, sin cortar la reproducción.
@@ -276,10 +286,16 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       // Ahora nada se corta: el video en pantalla termina, lo ya visto se
       // queda y solo cambia lo que viene después. El niño no nota que la
       // lista se actualizó. Detalle en `fusionarEnCurso`.
+      final nuevosFijados = datos.fijados
+          .where((f) => !_fijadosPrevios.contains(f))
+          .toList();
+      _fijadosPrevios = datos.fijados.toSet();
+
       final fusion = VideosNinoService.fusionarEnCurso(
         actual: _videos,
         indice: indice,
         nueva: nuevos,
+        subirTrasActual: nuevosFijados,
       );
       final idEnPantalla = (videoActual['video_id'] ?? '').toString();
       final sigueValiendo = nuevos.any(
@@ -613,6 +629,8 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     _armarVigia();
     _precargarVecinas(nuevo);
     _podarRetirado();
+    // Para que el padre vea, desde su vista previa, en qué video va.
+    FirestoreService.reportarVideoActual(widget.ninoId, id);
     _prepararReserva(nuevo + 1);
   }
 
@@ -1057,10 +1075,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
           },
           child: SafeArea(
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AspectRatio(
-                  aspectRatio: 16 / 9,
+                const SizedBox(height: _kAlturaBarra),
+                Expanded(
                   // La sombra despega el video del fondo desenfocado. Va en
                   // esta capa, detrás del reproductor: en la página quedaría
                   // pintada encima del video.
@@ -1077,7 +1094,22 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
                     ),
                     child: Material(
                       color: Colors.black,
-                      child: YoutubePlayer(controller: c),
+                      // El reproductor toma las proporciones del hueco, no
+                      // 16:9. YouTube encaja el video dentro con franjas
+                      // negras: NO se recorta nada (lo exigen sus términos),
+                      // y un Short vertical llena el alto en vez de verse
+                      // como un sello en medio de una franja.
+                      //
+                      // ⚠️ El paquete lee `aspectRatio` una sola vez, al
+                      // crearse. Sirve porque el hueco no cambia: la pantalla
+                      // está fija en vertical y el teclado no la encoge
+                      // (`resizeToAvoidBottomInset: false`).
+                      child: LayoutBuilder(
+                        builder: (context, hueco) => YoutubePlayer(
+                          controller: c,
+                          aspectRatio: hueco.maxWidth / hueco.maxHeight,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1110,6 +1142,15 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
 /// miniatura de debajo.
 const double _kAlturaInfo = 148;
 
+/// Lo que ocupan arriba los botones Salir · Canales · Buscar.
+///
+/// El hueco del video empieza debajo, para que los botones nunca queden
+/// encima del reproductor (sus términos prohíben taparlo). Igual que
+/// [_kAlturaInfo], es una constante compartida por la página y por la capa
+/// del reproductor: si cada una la midiera por su cuenta, el video dejaría
+/// de caer sobre su miniatura.
+const double _kAlturaBarra = 84;
+
 /// Una página del feed: hueco del video, título, canal y chips.
 ///
 /// Nunca monta el reproductor — ver la nota de `_capaDelReproductor`. Su
@@ -1140,10 +1181,9 @@ class _PaginaDeVideo extends StatelessWidget {
 
     return SafeArea(
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
+          const SizedBox(height: _kAlturaBarra),
+          Expanded(
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -1157,7 +1197,10 @@ class _PaginaDeVideo extends StatelessWidget {
                       ? Container(color: AppColors.bgCard)
                       : Image.network(
                           'https://img.youtube.com/vi/$id/hqdefault.jpg',
-                          fit: BoxFit.cover,
+                          // `contain` y no `cover`: el hueco ya no es 16:9, y
+                          // la miniatura tiene que verse como el video que
+                          // va a aparecer debajo, entera y con franjas.
+                          fit: BoxFit.contain,
                           // Sin esto, al reconstruirse la página la imagen
                           // parpadea a vacío antes de volver a pintarse.
                           gaplessPlayback: true,

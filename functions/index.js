@@ -10,6 +10,7 @@ const { categoriasDelVideo }  = require("./clasificar-categorias");
 const admin                   = require("firebase-admin");
 const axios                   = require("axios");
 const KEYWORDS                = require("./keywords");
+const crypto                  = require("crypto");
 
 
 admin.initializeApp();
@@ -445,7 +446,7 @@ async function obtenerVideosViaPlaylistItems(uploadsPlaylistId, apiKey, maxVideo
       videos.push({
         video_id:          videoId,
         titulo:            item.snippet?.title ?? "",
-        descripcion:       item.snippet?.description ?? "",
+        // Sin descripción (ver la nota en el catálogo): nadie la muestra.
         canal:             item.snippet?.videoOwnerChannelTitle ??
                            item.snippet?.channelTitle ?? "",
         canal_id:          item.snippet?.videoOwnerChannelId ??
@@ -668,7 +669,9 @@ async function ejecutarFetchCanalesAdmin(apiKey, onProgreso) {
         await docRef.set({
           video_id:          video.video_id,
           titulo:            video.titulo,
-          descripcion:       video.descripcion,
+          // Sin descripción: la app nunca la muestra y era más de la mitad de
+          // cada documento (880 de 1.556 bytes, medido el 23-10-2026). Cada
+          // lectura baja el documento entero, así que se pagaba en datos.
           canal:             video.canal,
           canal_id:          video.canal_id,
           thumbnail:         video.thumbnail,
@@ -779,7 +782,9 @@ async function ejecutarFetchCanalesYoutubers(apiKey) {
         batch.set(docRef, {
           video_id:          video.video_id,
           titulo:            video.titulo,
-          descripcion:       video.descripcion,
+          // Sin descripción: la app nunca la muestra y era más de la mitad de
+          // cada documento (880 de 1.556 bytes, medido el 23-10-2026). Cada
+          // lectura baja el documento entero, así que se pagaba en datos.
           canal:             canal.nombre_canal,
           canal_id:          channelId,
           canal_youtuber_id: canal.docId,
@@ -924,7 +929,9 @@ async function ejecutarFetch(apiKey) {
         await docRef.set({
           video_id:          videoId,
           titulo:            snippet?.title                      ?? "",
-          descripcion:       snippet?.description                ?? "",
+          // Sin descripción: la app nunca la muestra y era más de la mitad de
+          // cada documento (880 de 1.556 bytes, medido el 23-10-2026). Cada
+          // lectura baja el documento entero, así que se pagaba en datos.
           canal:             snippet?.channelTitle               ?? "",
           canal_id:          snippet?.channelId                  ?? "",
           thumbnail:         snippet?.thumbnails?.high?.url
@@ -1256,7 +1263,18 @@ exports.videosDeCanal = onCall(
       console.warn(`Serenity [videosDeCanal]: caché ilegible: ${err.message}`);
     }
 
-    // 3. Listar subidas + validar duraciones, todo oficial.
+    // 3. Tope por cuenta (auditoría M-8). Solo cuentan los canales que NO
+    // estaban en caché, que son los que gastan cuota: un padre con diez
+    // canales los pide una vez cada pocas horas. Sin esto, cualquier cuenta
+    // podía agotar en un bucle la cuota diaria de YouTube de todos.
+    if (!(await dentroDelLimite("canales", request.auth.uid, 60, DIA))) {
+      throw new HttpsError(
+        "resource-exhausted",
+        "Se pidieron demasiados canales hoy. Inténtalo mañana."
+      );
+    }
+
+    // 4. Listar subidas + validar duraciones, todo oficial.
     let crudos;
     try {
       crudos = await obtenerVideosViaPlaylistItems(
@@ -1307,8 +1325,19 @@ exports.videosDeCanal = onCall(
 );
 
 
+// ── EN LA REGIÓN DE LA BASE, Y POR `notificarAlPadre` ─────────────────────
+//
+// Corría en us-central1 escuchando una base que vive en São Paulo
+// (southamerica-east1): cada vinculación cruzaba el continente para nada, y
+// el despliegue lo advertía en cada corrida. Ahora va donde está la base,
+// como `avisarLimiteTiempo`.
+//
+// Y antes armaba su propia lista de teléfonos. Con eso se saltaba el filtro
+// de `notificarAlPadre` —un teléfono recibe los avisos solo de su sesión más
+// reciente (auditoría M-4)—: si en ese teléfono había entrado otra cuenta,
+// el aviso de vinculación le llegaba igual al dueño anterior.
 exports.notificarVinculacion = onDocumentUpdated(
-  "ninos/{ninoId}",
+  { document: "ninos/{ninoId}", region: "southamerica-east1" },
   async (event) => {
     const antes   = event.data.before.data();
     const despues = event.data.after.data();
@@ -1319,50 +1348,19 @@ exports.notificarVinculacion = onDocumentUpdated(
     if (teniaVinculo || !ahoraVinculado) return null;
     if (despues.activo !== true) return null;
 
-    const padreId    = despues.id_padre;
     const nombreNino = despues.nombre ?? "Tu hijo/a";
 
     try {
-      const sesionesSnap = await db
-        .collection("sesiones")
-        .where("id_usuario",   "==", padreId)
-        .where("tipo_usuario", "==", "padre")
-        .limit(5)
-        .get();
-
-      if (sesionesSnap.empty) return null;
-
-      const tokens = [];
-      sesionesSnap.docs.forEach((doc) => {
-        const token = doc.data().device_token;
-        if (token && token.length > 10 && !tokens.includes(token)) tokens.push(token);
+      await notificarAlPadre({
+        padreId: despues.id_padre,
+        titulo: "¡Vinculación exitosa! 🎉",
+        cuerpo: `${nombreNino} se ha vinculado a tu cuenta en Serenity.`,
+        datos: {
+          tipo: "vinculacion_padre_hijo",
+          ninoId: String(event.params.ninoId),
+          nombre: String(nombreNino),
+        },
       });
-
-      if (tokens.length === 0) return null;
-
-      const mensaje = {
-        notification: { title: "¡Vinculación exitosa! 🎉", body: `${nombreNino} se ha vinculado a tu cuenta en Serenity.` },
-        data: { tipo: "vinculacion_padre_hijo", ninoId: String(event.params.ninoId), nombre: String(nombreNino) },
-        android: { priority: "high", notification: { channelId: "serenity_high_importance", priority: "max", defaultSound: true } },
-        apns: { payload: { aps: { sound: "default", badge: 1 } }, headers: { "apns-priority": "10" } },
-        tokens: tokens,
-      };
-
-      const response = await admin.messaging().sendEachForMulticast(mensaje);
-
-      const promesasLimpieza = [];
-      response.responses.forEach((resp, idx) => {
-        if (!resp.success) {
-          const errorCode = resp.error?.code;
-          if (errorCode === "messaging/invalid-registration-token" || errorCode === "messaging/registration-token-not-registered") {
-            const tokenInvalido = tokens[idx];
-            const docsAEliminar = sesionesSnap.docs.filter((d) => d.data().device_token === tokenInvalido);
-            docsAEliminar.forEach((d) => promesasLimpieza.push(d.ref.update({ device_token: "" })));
-          }
-        }
-      });
-      await Promise.allSettled(promesasLimpieza);
-
     } catch (err) {
       console.error("Serenity: Error enviando notificación:", err);
     }
@@ -1402,11 +1400,33 @@ async function notificarAlPadre({ padreId, titulo, cuerpo, datos }) {
 
   if (sesionesSnap.empty) return 0;
 
-  const tokens = [];
+  const candidatos = [];
   sesionesSnap.docs.forEach((doc) => {
     const token = doc.data().device_token;
-    if (token && token.length > 10 && !tokens.includes(token)) tokens.push(token);
+    if (token && token.length > 10 && !candidatos.includes(token)) candidatos.push(token);
   });
+
+  if (candidatos.length === 0) return 0;
+
+  // ── UN TELÉFONO, UN DUEÑO (auditoría M-4) ──────────────────────────────
+  //
+  // Desde que el id de la sesión lleva el uid, si en un teléfono entra otra
+  // cuenta, la sesión vieja ya no se sobrescribe: queda con el mismo token.
+  // Sin este filtro, los avisos del dueño anterior seguirían llegando a un
+  // teléfono que ahora usa otra persona. Se le manda solo si la sesión más
+  // reciente de ese token es la suya.
+  const usos = await db
+    .collection("sesiones")
+    .where("device_token", "in", candidatos.slice(0, 30))
+    .get();
+  const ultimoDueno = {};
+  usos.docs.forEach((doc) => {
+    const d = doc.data();
+    const ms = d.ultimo_acceso?.toMillis?.() ?? 0;
+    const previo = ultimoDueno[d.device_token];
+    if (!previo || ms > previo.ms) ultimoDueno[d.device_token] = { ms, uid: d.id_usuario };
+  });
+  const tokens = candidatos.filter((t) => (ultimoDueno[t]?.uid ?? padreId) === padreId);
 
   if (tokens.length === 0) return 0;
 
@@ -1427,6 +1447,24 @@ async function notificarAlPadre({ padreId, titulo, cuerpo, datos }) {
     },
     tokens,
   });
+
+  // Los tokens que Google da por muertos (app desinstalada, token renovado)
+  // se vacían: si no, se les seguiría intentando mandar en cada aviso. Venía
+  // de `notificarVinculacion`; aquí la tienen todas las notificaciones. Se
+  // vacían en todas las sesiones que lo tengan, sean de quien sean: un token
+  // muerto lo está para cualquiera.
+  const MUERTO = new Set([
+    "messaging/invalid-registration-token",
+    "messaging/registration-token-not-registered",
+  ]);
+  const limpieza = [];
+  respuesta.responses.forEach((resp, idx) => {
+    if (resp.success || !MUERTO.has(resp.error?.code)) return;
+    usos.docs
+      .filter((d) => d.data().device_token === tokens[idx])
+      .forEach((d) => limpieza.push(d.ref.update({ device_token: "" })));
+  });
+  await Promise.allSettled(limpieza);
 
   return respuesta.successCount;
 }
@@ -1569,11 +1607,50 @@ function planVigente(datosPadre) {
 // Premium, conserva el primero que vinculó. Nunca se borra nada; los otros
 // vuelven solos al reactivar.
 // ═══════════════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════
+// LÍMITE DE INTENTOS (auditoría B-3, M-8, A-2)
+//
+// Un documento por (motivo, clave) en `limites_uso`. Las reglas no dicen
+// nada de esa colección, así que cae en el "todo lo demás: denegado": solo
+// la toca el servidor. Va en transacción para que dos llamadas a la vez no
+// se cuelen las dos con el último cupo.
+// ═══════════════════════════════════════════════════════════════════════════
+const MINUTO = 60 * 1000;
+const HORA = 60 * MINUTO;
+const DIA = 24 * HORA;
+
+async function dentroDelLimite(motivo, clave, maximo, ventanaMs) {
+  const ref = db.collection("limites_uso").doc(`${motivo}_${clave}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const ahora = Date.now();
+    const d = snap.exists ? snap.data() : {};
+    const vigente = typeof d.desde === "number" && ahora - d.desde < ventanaMs;
+    const cuenta = vigente ? (d.cuenta ?? 0) : 0;
+    if (cuenta >= maximo) return false;
+    tx.set(ref, { cuenta: cuenta + 1, desde: vigente ? d.desde : ahora });
+    return true;
+  });
+}
+
+async function reiniciarLimite(motivo, clave) {
+  await db.collection("limites_uso").doc(`${motivo}_${clave}`).delete();
+}
+
 async function recalcularAccesoHijos(padreId) {
   const padreSnap = await db.collection("padres").doc(padreId).get();
-  const tope = planVigente(padreSnap.data())
-    ? MAX_HIJOS_PREMIUM
-    : MAX_HIJOS_GRATIS;
+  const esPremium = planVigente(padreSnap.data());
+  const tope = esPremium ? MAX_HIJOS_PREMIUM : MAX_HIJOS_GRATIS;
+
+  // ── LA COPIA DEL PLAN (auditoría A-3) ──────────────────────────────────
+  //
+  // El teléfono del niño con cuenta propia no puede leer `padres/{id}`, así
+  // que `PremiumService.esPremium` le respondía "gratis" y el hijo de una
+  // familia que paga se quedaba sin las categorías Premium y con 3
+  // youtubers. Igual que `dentro_del_plan`, se copia al único documento que
+  // el niño sí lee. Con el vencimiento, para que la app lo respete aunque
+  // nadie vuelva a llamar a esto el día que caduca.
+  const hasta = padreSnap.data()?.premium_hasta ?? null;
 
   const snap = await db
     .collection("ninos")
@@ -1594,10 +1671,21 @@ async function recalcularAccesoHijos(padreId) {
   const lote = db.batch();
   let cambios = 0;
 
+  const mismoVencimiento = (a, b) =>
+    (a?.toMillis?.() ?? null) === (b?.toMillis?.() ?? null);
+
   vivos.forEach((doc, i) => {
+    const d = doc.data();
     const dentro = i < tope;
-    if (doc.data().dentro_del_plan === dentro) return; // ya estaba bien
-    lote.update(doc.ref, { dentro_del_plan: dentro });
+    const yaEstaba = d.dentro_del_plan === dentro &&
+      d.plan_premium === esPremium &&
+      mismoVencimiento(d.plan_premium_hasta, hasta);
+    if (yaEstaba) return;
+    lote.update(doc.ref, {
+      dentro_del_plan: dentro,
+      plan_premium: esPremium,
+      plan_premium_hasta: esPremium ? hasta : null,
+    });
     cambios++;
   });
 
@@ -1633,6 +1721,62 @@ async function recalcularAccesoHijos(padreId) {
 // Los `HttpsError` que la función lanza a propósito pasan intactos: esos ya
 // tienen un mensaje escrito para el usuario.
 // ═══════════════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════════
+// VALIDAR LA CONTRASEÑA DEL PERFIL DEL NIÑO (auditoría A-2)
+//
+// La contraseña vivía en el documento del niño, que el teléfono del niño lee
+// entero: la leía en texto plano. Ahora vive en `ninos/{id}/privado/clave`,
+// que solo lee el padre, y se comprueba aquí.
+//
+// Mismo hash que la app (`FirestoreService.hashPassword`: SHA-256 del texto
+// en UTF-8, en hexadecimal). Mira primero el documento privado y, si no
+// está, el campo viejo del perfil: así funciona antes y después de correr
+// `migrar-seguridad.js`.
+//
+// Hasta 10 fallos seguidos por perfil cada 15 minutos. Un acierto los borra.
+// Con 4 dígitos, sin tope, se adivinaba en una tarde.
+// ═══════════════════════════════════════════════════════════════════════════
+exports.validarClaveNino = onCall(
+  { timeoutSeconds: 15, memory: "256MiB" },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Debes iniciar sesión.");
+    }
+    const ninoId = (request.data?.ninoId ?? "").toString();
+    const clave = (request.data?.clave ?? "").toString().trim();
+    if (!ninoId || !clave) {
+      throw new HttpsError("invalid-argument", "Faltan datos.");
+    }
+
+    const ref = db.collection("ninos").doc(ninoId);
+    const perfil = await ref.get();
+    if (!perfil.exists) {
+      throw new HttpsError("permission-denied", "Este perfil ya no existe.");
+    }
+    const n = perfil.data();
+    const uid = request.auth.uid;
+    // Solo el padre o el teléfono del perfil. Igual que las reglas: un
+    // permiso denegado aquí es lo que la app ya interpreta como "este
+    // perfil dejó de ser tuyo".
+    if (n.id_padre !== uid && n.uid_nino !== uid) {
+      throw new HttpsError("permission-denied", "Este perfil no es de esta cuenta.");
+    }
+
+    if (!(await dentroDelLimite("clave", ninoId, 10, 15 * MINUTO))) {
+      return { ok: false, bloqueado: true };
+    }
+
+    const privado = await ref.collection("privado").doc("clave").get();
+    const hash = (privado.data()?.password_hash ?? n.password_hash ?? "").toString();
+    const intento = crypto.createHash("sha256").update(clave, "utf8").digest("hex");
+    const ok = hash !== "" && hash === intento;
+
+    if (ok) await reiniciarLimite("clave", ninoId);
+    return { ok };
+  }
+);
+
+
 exports.vincularNino = onCall(
   { timeoutSeconds: 30, memory: "256MiB" },
   async (request) => {
@@ -1709,6 +1853,19 @@ async function vincularNinoImpl(request) {
           "Esta cuenta está configurada como el dispositivo de un menor, " +
           "así que no puede vincular perfiles. Usa la cuenta del padre o " +
           "madre.",
+      };
+    }
+
+    // ── Tope de intentos (auditoría B-3) ─────────────────────────────────
+    //
+    // Sin esto se podían probar códigos en bucle. 20 por hora sobra para
+    // cualquier padre que se equivoque al escribir, y vuelve inútil la
+    // fuerza bruta sobre 2.176 millones de combinaciones.
+    marcar("tope de intentos");
+    if (!(await dentroDelLimite("vincular", padreId, 20, HORA))) {
+      return {
+        success: false,
+        message: "Hiciste demasiados intentos. Espera un rato y vuelve a probar.",
       };
     }
 

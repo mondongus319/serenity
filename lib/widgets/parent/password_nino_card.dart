@@ -188,23 +188,34 @@ class _PasswordNinoCardState extends State<PasswordNinoCard> {
         }
 
         final data = snap.data!.data() as Map<String, dynamic>? ?? {};
-        final password = FirestoreService.passwordVisibleDe(data);
 
-        return _Contenedor(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _encabezado(),
-              const SizedBox(height: 14),
-              if (password == null)
-                _sinCopiaLegible()
-              else
-                _conPassword(password),
-              const SizedBox(height: 14),
-              _botonCambiar(esPrincipal: password == null),
-              _bloqueClaveEliminacion(),
-            ],
-          ),
+        // La contraseña vive ahora en `privado/clave`, que el niño no lee
+        // (auditoría A-2). El perfil solo se mira para los que todavía no
+        // pasaron por `migrar-seguridad.js --claves`.
+        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: FirestoreService.streamClaveNino(widget.ninoId),
+          builder: (context, privado) {
+            final password =
+                FirestoreService.passwordVisibleDe(privado.data?.data()) ??
+                    FirestoreService.passwordVisibleDe(data);
+
+            return _Contenedor(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _encabezado(),
+                  const SizedBox(height: 14),
+                  if (password == null)
+                    _sinCopiaLegible()
+                  else
+                    _conPassword(password),
+                  const SizedBox(height: 14),
+                  _botonCambiar(esPrincipal: password == null),
+                  _bloqueClaveEliminacion(),
+                ],
+              ),
+            );
+          },
         );
       },
     );

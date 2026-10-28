@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:serenity_app/servicces/videos_nino_service.dart';
 
 // La edición del padre (fijar y quitar) se aplica DESPUÉS de barajar. Estas
@@ -119,5 +120,117 @@ void main() {
             datos, dia: dia.add(const Duration(days: 1))))),
       );
     });
+  });
+
+  // La lista del día (23-10-2026): la llave decide si se vuelve a bajar el
+  // catálogo (~850 lecturas) o se usa la guardada.
+  group('lista del día', () {
+    String clave({List<String> cats = const ['cat_1', 'cat_2'],
+        List<String> yt = const [], DateTime? d}) =>
+        VideosNinoService.claveDeCache(
+          dia: d ?? dia, rangoEdad: '6-9', categorias: cats,
+          youtubers: yt, canales: const [], maxVideosPorCanal: 100,
+        );
+
+    test('el mismo conjunto en otro orden es la misma llave', () {
+      expect(clave(cats: ['cat_2', 'cat_1']), clave());
+    });
+
+    test('cambiar categorías, youtubers o el día cambia la llave', () {
+      expect(clave(cats: ['cat_1']), isNot(clave()));
+      expect(clave(yt: ['UCx']), isNot(clave()));
+      expect(clave(d: dia.add(const Duration(days: 1))), isNot(clave()));
+    });
+
+    test('se guarda y se recupera solo con la misma llave', () async {
+      SharedPreferences.setMockInitialValues({});
+      final datos = VideosDelNino(
+        catalogo: catalogo.take(3).toList(), youtubers: youtubers.take(1).toList(),
+        canalesPadre: const [], rangoEdad: '6-9', categorias: const [], ninoId: 'nino1',
+      );
+      await CacheListaVideos.guardar('nino1', clave(), datos);
+      final leida = await CacheListaVideos.leer('nino1', clave());
+      expect(ids(leida!.catalogo), ids(datos.catalogo));
+      expect(ids(leida.youtubers), ids(datos.youtubers));
+      expect(await CacheListaVideos.leer('nino1', clave(cats: ['cat_9'])), isNull);
+      expect(await CacheListaVideos.leer('otro_nino', clave()), isNull);
+    });
+
+    // Lo que más importa del orden: 1 del padre, 2 del catálogo, 1 youtuber.
+    // La lista guardada no puede alterarlo: guarda los ingredientes, y el
+    // orden se calcula después con la misma función.
+    test('la lista guardada da EXACTAMENTE el mismo orden 1-2-1', () async {
+      SharedPreferences.setMockInitialValues({});
+      final padre = [for (var i = 0; i < 6; i++) v('p$i', 'canal_padre')];
+      final original = VideosDelNino(
+        catalogo: catalogo, youtubers: youtubers, canalesPadre: padre,
+        rangoEdad: '6-9', categorias: const [], ninoId: 'nino1',
+      );
+      await CacheListaVideos.guardar('nino1', clave(), original);
+      final g = (await CacheListaVideos.leer('nino1', clave()))!;
+      final desdeCache = VideosDelNino(
+        catalogo: g.catalogo, youtubers: g.youtubers, canalesPadre: g.canalesPadre,
+        rangoEdad: '6-9', categorias: const [], ninoId: 'nino1',
+      );
+
+      final a = VideosNinoService.ordenDeReproduccion(original, dia: dia);
+      final b = VideosNinoService.ordenDeReproduccion(desdeCache, dia: dia);
+      expect(ids(b), ids(a));
+      for (var vuelta = 0; vuelta < 6; vuelta++) {
+        expect(
+          [for (var k = 0; k < 4; k++) b[vuelta * 4 + k]['origen']],
+          ['canal_padre', 'catalogo', 'catalogo', 'youtuber'],
+        );
+      }
+    });
+  });
+
+  // Filtro de palabras del padre (27-10-2026).
+  group('palabras bloqueadas', () {
+    String? b(String titulo, List<String> p) =>
+        VideosNinoService.palabraQueBloquea(titulo, p);
+
+    test('atrapa la palabra y sus parecidas, sin tildes ni mayúsculas', () {
+      expect(b('¿Por qué hubo GUERRAS en Europa?', ['guerra']), 'guerra');
+      expect(b('El guerrero ninja', ['guerra']), 'guerra');
+      expect(b('Mi viaje a Japón', ['viaje']), 'viaje');
+      expect(b('Viajeros del tiempo', ['viaje']), 'viaje');
+      expect(b('Canción del VIAJÉ', ['viaje']), 'viaje');
+      expect(b('La segunda guerra mundial', ['segunda guerra']), 'segunda guerra');
+    });
+
+    test('no atrapa lo que no tiene que ver', () {
+      expect(b('Aprende los colores', ['guerra']), isNull);
+      expect(b('Un día en la playa', ['viaje']), isNull);
+      expect(b('La guerra de agua', ['segunda guerra']), isNull);
+      expect(b('Cualquier cosa', const []), isNull);
+    });
+
+    test('filtrar no desordena el resto, y lo permitido vuelve', () {
+      final cat = [
+        for (var i = 0; i < 20; i++)
+          {...v('c$i', 'catalogo'), 'titulo': i % 5 == 0 ? 'video de guerra $i' : 'video $i'},
+      ];
+      List<String> orden({Set<String> permitidos = const {}}) =>
+          ids(VideosNinoService.ordenarPorOrigen(
+            ninoId: 'n', catalogo: cat, canalesPadre: const [], youtubers: const [],
+            palabrasBloqueadas: const ['guerra'], permitidos: permitidos, dia: dia,
+          ));
+      final base = ids(VideosNinoService.ordenarPorOrigen(
+          ninoId: 'n', catalogo: cat, canalesPadre: const [], youtubers: const [], dia: dia));
+      final filtrada = orden();
+      expect(filtrada, base.where((id) => !['c0', 'c5', 'c10', 'c15'].contains(id)));
+      expect(orden(permitidos: {'c5'}).contains('c5'), isTrue);
+    });
+  });
+
+  test('lo que el padre manda "de primero" sale justo después del actual', () {
+    final actual = [for (final x in 'abcdef'.split('')) v(x, 'catalogo')];
+    final nueva = [for (final x in 'fabcde'.split('')) v(x, 'catalogo')];
+    // El niño va en "c"; el padre sube "a", que ya había visto.
+    final r = VideosNinoService.fusionarEnCurso(
+        actual: actual, indice: 2, nueva: nueva, subirTrasActual: ['a']);
+    expect(ids(r.lista).sublist(r.indice, r.indice + 2), ['c', 'a']);
+    expect(ids(r.lista).where((x) => x == 'a').length, 1);
   });
 }

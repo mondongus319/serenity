@@ -86,6 +86,36 @@ async function sembrar(fn) {
   await caso('lee su uso diario', () => assertSucceeds(
     dbPadre.collection('uso_diario').doc('n_mismo_2026-09').get()));
 
+  // Lo que cambió con la auditoría (22-10-2026), en la familia de UNA
+  // cuenta: el teléfono del niño usa el uid del padre y nada puede romperse.
+  await caso('una cuenta: crea perfil + contraseña privada en un lote', async () => {
+    const lote = dbPadre.batch();
+    const perfil = dbPadre.collection('ninos').doc('n_mismo_nuevo');
+    lote.set(perfil.collection('privado').doc('clave'), { password_hash: 'h', password_visible: '1111' });
+    lote.set(perfil, { nombre: 'Leo', uid_nino: PADRE, id_padre: null, activo: false,
+      categorias_permitidas: [], youtubers_seleccionados: [] });
+    await assertSucceeds(lote.commit());
+  });
+  await sembrar(db => db.collection('ninos').doc('n_mismo').collection('privado').doc('clave')
+    .set({ password_hash: 'h', password_visible: '2222' }));
+  await caso('una cuenta: lee la contraseña privada (respaldo sin red)', () => assertSucceeds(
+    dbPadre.collection('ninos').doc('n_mismo').collection('privado').doc('clave').get()));
+  await caso('una cuenta: la galería guarda youtubers', () => assertSucceeds(
+    dbPadre.collection('ninos').doc('n_mismo').set({ youtubers_seleccionados: ['UCa'] }, { merge: true })));
+  await caso('una cuenta: reporta consumo de tiempo', () => assertSucceeds(
+    dbPadre.collection('ninos').doc('n_mismo').set(
+      { consumido_segundos: 300, sesion_activa: true, limite_fecha: '2026-10-22' }, { merge: true })));
+  await caso('una cuenta: crea el uso del mes nuevo', () => assertSucceeds(
+    dbPadre.collection('uso_diario').doc('n_mismo_2026-10').set({
+      id_nino: 'n_mismo', id_padre: PADRE, uid_nino: PADRE, mes: '2026-10', dias: { '2026-10-22': 60 },
+    }, { merge: true })));
+  await caso('una cuenta: guarda sus dos sesiones (padre y niño) en el mismo teléfono', async () => {
+    await assertSucceeds(dbPadre.collection('sesiones').doc(`dev1_padre_${PADRE}`)
+      .set({ id_usuario: PADRE, tipo_usuario: 'padre', device_token: 't' }));
+    await assertSucceeds(dbPadre.collection('sesiones').doc(`dev1_nino_${PADRE}`)
+      .set({ id_usuario: PADRE, tipo_usuario: 'nino', device_token: 't' }));
+  });
+
   // ════════════════════════════════════════════════════════════════════
   console.log('\n── B. CUENTAS SEPARADAS (lo nuevo) ──────────────────────');
   await env.clearFirestore();
@@ -281,10 +311,12 @@ async function sembrar(fn) {
   //
   // Dos familias: PADRE + NINO (la víctima de los ataques del niño contra
   // sí mismo) y PADRE2 + NINO2 (la otra familia).
-  console.log('\n── F. ATAQUES (un ❌ = vulnerable) ───────────────────────');
+  console.log('\n── F. ATAQUES (un ❌ = vulnerable; "(legítimo)" = debe seguir funcionando) ──');
   await env.clearFirestore();
 
   const PADRE2 = 'uid_padre_2', NINO2 = 'uid_nino_2';
+  const fechaUTC = (diasMas) => new Date(Date.now() + diasMas * 864e5).toISOString().slice(0, 10);
+  const AYER = fechaUTC(-1), HOY = fechaUTC(0), PASADO_MANANA = fechaUTC(2);
   const dbPadre2 = env.authenticatedContext(PADRE2).firestore();
   const dbNino2  = env.authenticatedContext(NINO2).firestore();
   const dbAnonimo = env.unauthenticatedContext().firestore();
@@ -294,14 +326,17 @@ async function sembrar(fn) {
     await sembrar(db => Promise.all([
       db.collection('ninos').doc('n_a').set({
         nombre: 'Nikol', id_padre: PADRE, uid_nino: NINO, activo: true,
-        password_hash: 'hash', password_visible: '1234',
         codigo_vinculacion: 'AAAAAA', categorias_permitidas: ['cat_1'],
         // false a propósito: con true, "escribir true" no cambia nada y la
         // regla —que compara antes y después— lo dejaría pasar sin que eso
         // sea un hueco. Así se prueba el intento real de colarse en el plan.
         youtubers_seleccionados: [], dentro_del_plan: false,
-        limite_activo: true, limite_minutos: 30, limite_fecha: '2026-10-22',
+        limite_activo: true, limite_minutos: 30, limite_fecha: HOY,
         consumido_segundos: 1500, requiere_clave_eliminacion: true,
+      }),
+      // La contraseña, donde vive ahora (auditoría A-2).
+      db.collection('ninos').doc('n_a').collection('privado').doc('clave').set({
+        password_hash: 'hash', password_visible: '1234',
       }),
       db.collection('ninos').doc('n_b').set({
         nombre: 'Martín', id_padre: PADRE2, uid_nino: NINO2, activo: true,
@@ -363,8 +398,26 @@ async function sembrar(fn) {
     dbNino.collection('padres').doc(NINO).set({ es_dispositivo_nino: false }, { merge: true })));
   await caso('[4] NO cambia sus categorias_permitidas', () => assertFails(
     dbNino.collection('ninos').doc('n_a').set({ categorias_permitidas: ['cat_1', 'cat_9'] }, { merge: true })));
-  await caso('[4] NO cambia sus youtubers_seleccionados', () => assertFails(
+  await sembrar(db => db.collection('ninos').doc('n_a').set({ youtubers_habilitados: false }, { merge: true }));
+  await caso('[4] NO cambia sus youtubers si el padre los apagó', () => assertFails(
     dbNino.collection('ninos').doc('n_a').set({ youtubers_seleccionados: ['UCx'] }, { merge: true })));
+  await sembrar(db => db.collection('ninos').doc('n_a').set({ youtubers_habilitados: true }, { merge: true }));
+  // 27-10-2026: filtro de palabras y "viendo ahora".
+  await caso('[4] NO se quita las palabras bloqueadas', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').set({ palabras_bloqueadas: [] }, { merge: true })));
+  await caso('[4] NO se deja pasar videos filtrados (videos_permitidos)', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').set({ videos_permitidos: ['x'] }, { merge: true })));
+  await caso('[4] (legítimo) el niño reporta en qué video va', () => assertSucceeds(
+    dbNino.collection('ninos').doc('n_a').set({ video_actual: 'abc123', video_actual_en: new Date() }, { merge: true })));
+  await caso('[4] (legítimo) el padre pone palabras bloqueadas', () => assertSucceeds(
+    dbPadre.collection('ninos').doc('n_a').set({ palabras_bloqueadas: ['guerra'], videos_permitidos: [] }, { merge: true })));
+  await caso('[4] NO mete una lista de youtubers gigante', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').set({
+      youtubers_seleccionados: Array.from({ length: 51 }, (_, i) => `UC${i}`),
+    }, { merge: true })));
+  // Apagados primero: si ya estuvieran en true, "reactivarlos" no cambia
+  // nada y la regla —que mira el antes y el después— lo dejaría pasar.
+  await sembrar(db => db.collection('ninos').doc('n_a').set({ youtubers_habilitados: false }, { merge: true }));
   await caso('[4] NO se reactiva los youtubers (youtubers_habilitados)', () => assertFails(
     dbNino.collection('ninos').doc('n_a').set({ youtubers_habilitados: true }, { merge: true })));
   await caso('[4] NO se devuelve videos que el padre quitó (videos_ocultos)', () => assertFails(
@@ -379,10 +432,45 @@ async function sembrar(fn) {
     dbNino.collection('ninos').doc('n_a').set({ limite_fecha: '2026-10-21' }, { merge: true })));
   await caso('[5] NO silencia el aviso al padre (aviso_fin_enviado)', () => assertFails(
     dbNino.collection('ninos').doc('n_a').set({ aviso_fin_enviado: true }, { merge: true })));
+  await caso('[5] NO adelanta limite_fecha dos días para reiniciar', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').set({ limite_fecha: PASADO_MANANA, consumido_segundos: 0 }, { merge: true })));
+  await caso('[5] NO escribe una fecha basura', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').set({ limite_fecha: '9999' }, { merge: true })));
+  await caso('[5] (legítimo) SÍ reporta más consumo el mismo día', () => assertSucceeds(
+    dbNino.collection('ninos').doc('n_a').set({ consumido_segundos: 1560, sesion_activa: true, limite_fecha: HOY }, { merge: true })));
+  await sembrar(db => db.collection('ninos').doc('n_a').set({
+    limite_fecha: AYER, consumido_segundos: 1800, aviso_5min_enviado: true, aviso_fin_enviado: true,
+  }, { merge: true }));
+  await caso('[5] (legítimo) SÍ hace el reinicio de medianoche (reiniciarConsumoDiario)', () => assertSucceeds(
+    dbNino.collection('ninos').doc('n_a').set({
+      consumido_segundos: 0, limite_fecha: HOY, aviso_5min_enviado: false, aviso_fin_enviado: false,
+    }, { merge: true })));
   await caso('[6] NO lee la contraseña legible de su perfil (password_visible)', () =>
     noVeONiLee(dbNino, 'ninos/n_a', 'password_visible'));
   await caso('[6] NO lee el password_hash de su perfil', () =>
     noVeONiLee(dbNino, 'ninos/n_a', 'password_hash'));
+  await caso('[6] NO lee el documento privado de la contraseña', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').collection('privado').doc('clave').get()));
+  await caso('[6] NO se cambia la contraseña en el documento privado', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').collection('privado').doc('clave').set({ password_hash: 'x' })));
+  await caso('[6] (legítimo) el PADRE sí lee la contraseña privada', () => assertSucceeds(
+    dbPadre.collection('ninos').doc('n_a').collection('privado').doc('clave').get()));
+  await caso('[6] (legítimo) el PADRE sí la cambia', () => assertSucceeds(
+    dbPadre.collection('ninos').doc('n_a').collection('privado').doc('clave')
+      .set({ password_hash: 'nuevo', password_visible: '5678' }, { merge: true })));
+  await caso('[6] otro padre NO la lee', () => assertFails(
+    dbPadre2.collection('ninos').doc('n_a').collection('privado').doc('clave').get()));
+  await caso('[6] (legítimo) el teléfono crea perfil + contraseña en un lote (crearNino)', async () => {
+    const lote = dbNino2.batch();
+    const perfil = dbNino2.collection('ninos').doc('n_nuevo');
+    lote.set(perfil.collection('privado').doc('clave'), { password_hash: 'h', password_visible: '1111' });
+    lote.set(perfil, { nombre: 'Nuevo', uid_nino: NINO2, id_padre: null, activo: false,
+      categorias_permitidas: [], youtubers_seleccionados: [] });
+    await assertSucceeds(lote.commit());
+  });
+  await caso('[6] un tercero NO crea la contraseña de un perfil ajeno', () => assertFails(
+    dbPadre2.collection('ninos').doc('n_sin_vincular').collection('privado').doc('clave')
+      .set({ password_hash: 'x' })));
   await caso('[6] NO lee la clave de eliminación (vive en padres/)', () =>
     noVeONiLee(dbNino, `padres/${PADRE}`, 'claves_eliminacion'));
   await caso('[6] NO se quita la exigencia de clave (requiere_clave_eliminacion)', () => assertFails(
@@ -429,6 +517,10 @@ async function sembrar(fn) {
     dbPadre2.collection('uso_diario').where('id_nino', '==', 'n_a').get()));
   await caso('[12] NO se pone dentro_del_plan en su hijo', () => assertFails(
     dbPadre.collection('ninos').doc('n_a').set({ dentro_del_plan: true }, { merge: true })));
+  await caso('[12] NO se pone plan_premium en su hijo (copia del servidor)', () => assertFails(
+    dbPadre.collection('ninos').doc('n_a').set({ plan_premium: true }, { merge: true })));
+  await caso('[12] el niño tampoco se pone plan_premium', () => assertFails(
+    dbNino.collection('ninos').doc('n_a').set({ plan_premium: true }, { merge: true })));
   await caso('[12] NO se pone premium en su documento', () => assertFails(
     dbPadre.collection('padres').doc(PADRE).set({ premium: true }, { merge: true })));
   await caso('[12] NO se pone premium_hasta en su documento', () => assertFails(
@@ -455,6 +547,19 @@ async function sembrar(fn) {
       id_padre: PADRE2, id_nino: 'n_a', uid_nino: NINO, id_categoria: 'cat_1',
       activo: true, channel_url: 'https://youtube.com/@cualquiera', nombre_canal: 'Intruso',
     })));
+  await caso('[C] (legítimo) el padre SÍ agrega un canal a su hijo', () => assertSucceeds(
+    dbPadre.collection('canales').doc('c_bueno').set({
+      id_padre: PADRE, id_nino: 'n_a', uid_nino: NINO, id_categoria: 'cat_1',
+      activo: true, channel_url: 'https://youtube.com/@bueno', nombre_canal: 'Bueno',
+    })));
+  await caso('[C] el padre NO lo apunta a un uid_nino que no es el del perfil', () => assertFails(
+    dbPadre.collection('canales').doc('c_mal').set({
+      id_padre: PADRE, id_nino: 'n_a', uid_nino: NINO2, id_categoria: 'cat_1', activo: true,
+    })));
+  await caso('[C] el padre NO reapunta su canal al niño de otra familia', () => assertFails(
+    dbPadre.collection('canales').doc('c_bueno').set({ id_nino: 'n_b', uid_nino: NINO2 }, { merge: true })));
+  await caso('[C] (legítimo) el padre SÍ apaga su canal', () => assertSucceeds(
+    dbPadre.collection('canales').doc('c_bueno').set({ activo: false }, { merge: true })));
   // Impacto, si el anterior pasó: ¿lo ve el niño con su consulta normal?
   await caso('[C] ...y el niño víctima NO lo recibe en su consulta de canales', async () => {
     const snap = await dbNino.collection('canales')
@@ -485,6 +590,14 @@ async function sembrar(fn) {
     dbPadre2.collection('uso_diario').doc('n_a_2026-11').set({
       id_nino: 'n_a', id_padre: PADRE, uid_nino: PADRE2, mes: '2026-11', dias: {},
     })));
+  await caso('[D] (legítimo) el niño crea su uso del mes nuevo', () => assertSucceeds(
+    dbNino.collection('uso_diario').doc('n_a_2027-01').set({
+      id_nino: 'n_a', id_padre: PADRE, uid_nino: NINO, mes: '2027-01', dias: { '2027-01-01': 60 },
+    }, { merge: true })));
+  await caso('[D] NO crea uso con un id de documento de otro niño', () => assertFails(
+    dbNino.collection('uso_diario').doc('n_b_2027-01').set({
+      id_nino: 'n_a', id_padre: PADRE, uid_nino: NINO, mes: '2027-01', dias: {},
+    })));
   await caso('[D] ...y el niño víctima PUEDE escribir su uso ese mes', () => assertSucceeds(
     dbNino.collection('uso_diario').doc('n_a_2026-11').set({
       id_nino: 'n_a', id_padre: PADRE, uid_nino: NINO, mes: '2026-11', dias: { '2026-11-01': 60 },
@@ -499,15 +612,29 @@ async function sembrar(fn) {
     dbAnonimo.collection('ninos').doc('x').set({ id_padre: null, activo: false })));
   await caso('[G] tiempo_uso NO acepta escrituras de cualquiera', () => assertFails(
     dbPadre2.collection('tiempo_uso').doc('basura').set({ id_usuario: 'otro', duracion_segundos: 1e9 })));
+  await caso('[G] (legítimo) el padre registra SU tiempo', () => assertSucceeds(
+    dbPadre2.collection('tiempo_uso').doc('mio').set({ id_usuario: PADRE2, tipo: 'padre', duracion_segundos: 60 })));
 
   // Trampa 2: `resource.data.campo` sin `.get()`. El único uso directo está
   // en `sesiones` (sobre request.resource). Documento sin el campo:
   await caso('[H] sesiones: una escritura SIN id_usuario se deniega (no revienta abierta)', () => assertFails(
     dbPadre.collection('sesiones').doc('dev_x_padre').set({ device_token: 't' })));
   await caso('[H] ...y la legítima, con id_usuario propio, funciona', () => assertSucceeds(
-    dbPadre.collection('sesiones').doc('dev_padre2_padre').set({
+    dbPadre.collection('sesiones').doc(`dev_padre2_padre_${PADRE}`).set({
       id_usuario: PADRE, tipo_usuario: 'padre', device_token: 't',
     })));
+  await caso('[E] (legítimo) otra cuenta en el MISMO teléfono guarda su propia sesión', () => assertSucceeds(
+    dbPadre2.collection('sesiones').doc(`dev_padre2_padre_${PADRE2}`).set({
+      id_usuario: PADRE2, tipo_usuario: 'padre', device_token: 't',
+    })));
+  await caso('[E] NO crea una sesión con el uid de otro en el id', () => assertFails(
+    dbPadre2.collection('sesiones').doc(`dev_x_padre_${PADRE}`).set({
+      id_usuario: PADRE2, tipo_usuario: 'padre', device_token: 't',
+    })));
+  await caso('[E] (legítimo) el dueño actualiza su sesión vieja (id sin uid)', () => assertSucceeds(
+    dbPadre.collection('sesiones').doc('dev_padre_padre').set({
+      id_usuario: PADRE, device_token: 'token_nuevo',
+    }, { merge: true })));
   // Perfil SIN el campo id_padre (no null: ausente). `.get('id_padre', null)`
   // lo trata como "sin vincular" → cualquiera lo lee.
   await sembrar(db => db.collection('ninos').doc('n_sin_campo').set({

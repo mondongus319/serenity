@@ -1,6 +1,6 @@
 const { onSchedule }          = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError }  = require("firebase-functions/v2/https");
-const { onDocumentUpdated }   = require("firebase-functions/v2/firestore");
+const { onDocumentUpdated, onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { defineSecret }        = require("firebase-functions/params");
 // Qué categorías le tocan a cada video de un canal que está en varias.
 const { categoriasDelVideo }  = require("./clasificar-categorias");
@@ -2633,6 +2633,42 @@ exports.liberarPerfilesDelDispositivo = onCall(
       `Serenity [liberar]: ${uid} liberó ${liberados.length} perfil(es).`
     );
     return { success: true, liberados };
+  }
+);
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PREMIUM PARA TODOS MIENTRAS DURA LA PRUEBA CERRADA (26-11-2026)
+//
+// Para que los testers prueben TODO, cada padre queda Premium con
+// `premium_origen: "promocion"`. El interruptor es `config/promocion_premium`
+// ({ activa, hasta }) y lo maneja `functions/premium-promocion.js`:
+// `--activar` marca a los padres que ya existen y `--quitar` deshace solo lo
+// que puso la promoción (nunca a quien pagó en Play).
+//
+// Esta función cubre a los que se registran DESPUÉS de activarla. No hace
+// falta tocar nada más: escribir `premium` dispara `recalcularPlanAlCambiar`,
+// que copia el plan a los perfiles de los hijos. Y `hasta` es un tope por si
+// nadie la apaga: la promoción vence sola.
+//
+// ⚠️ Apagarla ANTES de pedir producción, o nadie pagará nunca.
+// ═══════════════════════════════════════════════════════════════════════════
+exports.promocionAlRegistrarse = onDocumentCreated(
+  { document: "padres/{padreId}", region: "southamerica-east1" },
+  async (event) => {
+    const promo = (await db.collection("config").doc("promocion_premium").get()).data();
+    const hasta = promo?.hasta?.toDate?.();
+    if (promo?.activa !== true || !hasta || hasta <= new Date()) return null;
+
+    const d = event.data?.data() ?? {};
+    if (d.es_dispositivo_nino === true || planVigente(d)) return null;
+
+    await event.data.ref.set(
+      { premium: true, premium_hasta: promo.hasta, premium_origen: "promocion" },
+      { merge: true },
+    );
+    console.log(`Serenity [promocion]: ${event.params.padreId} entra con Premium.`);
+    return null;
   }
 );
 

@@ -160,6 +160,11 @@ node reparar-duenos.js         # solo mira; --arreglar corrige
 
 ## Pendientes conocidos
 
+- ⚠️ **Apagar la promoción de Premium antes de pedir producción:**
+  `cd functions && node premium-promocion.js --quitar`. Desde el 26-11-2026
+  todo padre nuevo entra Premium (`promocionAlRegistrarse`) para la prueba
+  cerrada; vence sola el 31-01-2027. `--quitar` solo deshace lo que tiene
+  `premium_origen: "promocion"`: el Premium comprado o puesto a mano no se toca.
 - **`node functions/migrar-seguridad.js --claves`** — cuando la versión
   mínima en Play sea la de la auditoría. Antes NO: el APK viejo busca la
   contraseña en el perfil y sus niños no podrían salir. 33 perfiles.

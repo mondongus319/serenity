@@ -200,3 +200,27 @@ editable.**
 No se pueden crear los productos en Play Console sin haber **subido antes** un
 bundle que ya incluya la Billing Library. Cuenta → librería → subir a un track
 → recién ahí configurar la suscripción.
+
+---
+
+## Premium para todos durante la prueba cerrada (26-11-2026)
+
+Para que los testers prueben todas las funciones, cada padre nuevo entra
+Premium con `premium_origen: "promocion"`.
+
+| Pieza | Qué hace |
+|---|---|
+| `config/promocion_premium` | El interruptor: `{ activa, hasta }`. Solo lo escribe el script (admin). |
+| `promocionAlRegistrarse` | Al crearse `padres/{id}`, si el interruptor está encendido y no venció, le pone Premium hasta `hasta`. |
+| `functions/premium-promocion.js` | Sin opciones solo mira. `--activar [--hasta=AAAA-MM-DD]` / `--quitar`. |
+
+- Los hijos se actualizan solos: escribir `premium` dispara
+  `recalcularPlanAlCambiar`.
+- Nunca se toca a quien tiene Premium por Play o puesto a mano (al activarla,
+  8 de los 9 padres activos ya lo tenían a mano, sin vencimiento).
+- No hizo falta cambiar la app: todo pasa por los mismos campos del plan.
+- Probado de punta a punta con un padre temporal: recibió Premium en
+  segundos y se borró.
+
+⚠️ **Correr `--quitar` antes de pedir producción.** Si no, nadie paga. El
+tope (`hasta` = 31-01-2027) es solo una red de seguridad.

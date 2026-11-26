@@ -6,8 +6,10 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../servicces/firestore_service.dart';
 import '../../servicces/videos_nino_service.dart';
 import '../../utils/app_colors.dart';
+import '../../utils/columna_tablet.dart';
 import 'youtube_auto_play_screen.dart';
 import '../../utils/mensajes_error.dart';
+import '../../widgets/common/tocable.dart';
 
 class ChildYoutubeScreen extends StatefulWidget {
   final String idNino;
@@ -157,6 +159,7 @@ class _ChildYoutubeScreenState extends State<ChildYoutubeScreen> {
       final resultado = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
+          settings: const RouteSettings(name: kRutaPantallaCompleta),
           builder: (_) => YoutubeAutoPlayScreen(
             videos: todos,
             nombreNino: widget.nombreNino,
@@ -300,7 +303,7 @@ class _ChildYoutubeScreenState extends State<ChildYoutubeScreen> {
           ),
         ),
         const SizedBox(height: 28),
-        GestureDetector(
+        Tocable(
           onTap: () {
             setState(() {
               error = null;
@@ -338,7 +341,7 @@ class _ChildYoutubeScreenState extends State<ChildYoutubeScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        GestureDetector(
+        Tocable(
           onTap: () => Navigator.pop(context),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),

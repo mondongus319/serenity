@@ -9,6 +9,7 @@ import 'cambiar_correo_screen.dart';
 import '../../../../widgets/parent/parent_profile_body.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/sesion.dart';
+import '../../widgets/common/tocable.dart';
 
 class ParentProfileScreen extends StatefulWidget {
   final String parentEmail;
@@ -866,7 +867,7 @@ class DialogButton extends StatelessWidget {
       bgColor = Colors.white.withOpacity(0.04);
     }
 
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         height: 44,

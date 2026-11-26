@@ -9,6 +9,8 @@ import 'parent_profile_screen.dart';
 import '../../servicces/firestore_service.dart';
 import '../../providers/theme_provider.dart';
 import '../../utils/app_colors.dart';
+import '../../widgets/parent/recordatorio_premium.dart';
+import '../../widgets/common/tocable.dart';
 
 
 class ParentMainScreen extends StatefulWidget {
@@ -146,9 +148,16 @@ class _ParentMainScreenState extends State<ParentMainScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.bgPrimary,
-      body: IndexedStack(
-        index: currentIndex,
-        children: screens,
+      body: Stack(
+        children: [
+          IndexedStack(
+            index: currentIndex,
+            children: screens,
+          ),
+          // Solo aquí, en el panel del padre: el niño nunca llega a esta
+          // pantalla, así que nunca lo ve.
+          RecordatorioPremium(padreId: widget.userId),
+        ],
       ),
       bottomNavigationBar: DarkBottomNav(
         currentIndex: currentIndex,
@@ -258,7 +267,7 @@ class NavTabItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(

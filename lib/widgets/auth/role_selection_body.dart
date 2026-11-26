@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 class RoleSelectionBody extends StatelessWidget {
   final String? animalActual;
@@ -359,96 +360,103 @@ class _RoleButton extends StatelessWidget {
 
     final accentColor = isPrimary ? AppColors.accentViolet : AppColors.accentCyan;
 
-    return GestureDetector(
-      onTapDown: (_) => animationController.forward(),
-      onTapUp: (_) async {
-        animationController.reverse();
-        await onTap();
-      },
-      onTapCancel: () => animationController.reverse(),
-      child: ScaleTransition(
-        scale: scaleAnimation,
-        child: Container(
-          width: double.infinity,
-          height: 72,
-          decoration: BoxDecoration(
-            gradient: gradient,
-            borderRadius: BorderRadius.circular(40),
-            border: Border.all(color: borderColor, width: 1.5),
-            boxShadow: [
-              BoxShadow(color: glowColor, blurRadius: 16, spreadRadius: 1),
-            ],
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: accentColor.withOpacity(0.15),
-                  border: Border.all(
-                    color: accentColor.withOpacity(0.45),
-                    width: 1.5,
+    // Con el dedo responde el `GestureDetector` de dentro, que anima la
+    // tarjeta al apretar. `Tocable` solo pone el foco para el control remoto
+    // y el teclado: en un toque gana el detector más interno.
+    return Tocable(
+      onTap: () => onTap(),
+      radio: BorderRadius.circular(40),
+      child: GestureDetector(
+        onTapDown: (_) => animationController.forward(),
+        onTapUp: (_) async {
+          animationController.reverse();
+          await onTap();
+        },
+        onTapCancel: () => animationController.reverse(),
+        child: ScaleTransition(
+          scale: scaleAnimation,
+          child: Container(
+            width: double.infinity,
+            height: 72,
+            decoration: BoxDecoration(
+              gradient: gradient,
+              borderRadius: BorderRadius.circular(40),
+              border: Border.all(color: borderColor, width: 1.5),
+              boxShadow: [
+                BoxShadow(color: glowColor, blurRadius: 16, spreadRadius: 1),
+              ],
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: accentColor.withOpacity(0.15),
+                    border: Border.all(
+                      color: accentColor.withOpacity(0.45),
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: accentColor.withOpacity(0.15),
+                        blurRadius: 8,
+                        spreadRadius: 1,
+                      ),
+                    ],
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: accentColor.withOpacity(0.15),
-                      blurRadius: 8,
-                      spreadRadius: 1,
-                    ),
-                  ],
-                ),
-                child: ClipOval(
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Image.asset(
-                      assetPath,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => Text(
-                        fallbackEmoji,
-                        style: const TextStyle(fontSize: 22),
+                  child: ClipOval(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Image.asset(
+                        assetPath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Text(
+                          fallbackEmoji,
+                          style: const TextStyle(fontSize: 22),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      title,
-                      style: GoogleFonts.poppins(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textPearl,
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        title,
+                        style: GoogleFonts.poppins(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPearl,
+                        ),
                       ),
-                    ),
-                    Text(
-                      subtitle,
-                      style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        color: AppColors.textMuted,
+                      Text(
+                        subtitle,
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: AppColors.textMuted,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: accentColor.withOpacity(0.15),
-                  border: Border.all(color: accentColor.withOpacity(0.4), width: 1),
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: accentColor.withOpacity(0.15),
+                    border: Border.all(color: accentColor.withOpacity(0.4), width: 1),
+                  ),
+                  child: Icon(Icons.chevron_right_rounded, color: accentColor, size: 20),
                 ),
-                child: Icon(Icons.chevron_right_rounded, color: accentColor, size: 20),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

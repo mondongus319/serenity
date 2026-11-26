@@ -7,6 +7,7 @@ import '../../servicces/premium_service.dart';
 import '../../servicces/uso_service.dart';
 import '../../utils/app_colors.dart';
 import '../common/dialogo_premium.dart';
+import '../common/tocable.dart';
 
 /// Cuánto usó la app el niño esta semana. Tarjeta del perfil del hijo.
 ///
@@ -252,7 +253,7 @@ class _UsoSemanalCardState extends State<UsoSemanalCard> {
                 ),
               ),
             ),
-            GestureDetector(
+            Tocable(
               onTap: _cargando ? null : _recargar,
               behavior: HitTestBehavior.opaque,
               child: Padding(
@@ -459,7 +460,7 @@ class _Grafico extends StatelessWidget {
               : 3.0;
 
         return Expanded(
-          child: GestureDetector(
+          child: Tocable(
             // opaque para que el toque valga en toda la columna y no solo
             // sobre la barra: acertarle a una barra de 3 px con el dedo es
             // imposible.

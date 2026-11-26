@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../servicces/videos_nino_service.dart';
 import '../../utils/app_colors.dart';
 import '../common/serenity_header.dart';
+import '../common/tocable.dart';
 
 /// Vista previa: lo que el padre verá que verá su hijo.
 ///
@@ -104,6 +105,10 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
 
   final ScrollController _scroll = ScrollController();
 
+  /// Lo que el padre escribió en el buscador, ya normalizado (sin tildes).
+  final TextEditingController _buscador = TextEditingController();
+  String _busqueda = '';
+
   @override
   void didUpdateWidget(VideosPreviewBody old) {
     super.didUpdateWidget(old);
@@ -130,6 +135,7 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
   @override
   void dispose() {
     _scroll.dispose();
+    _buscador.dispose();
     super.dispose();
   }
 
@@ -204,6 +210,19 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
         // resultado sin hablarse. Lo que se ve aquí es lo que él tiene hoy.
         return orden;
     }
+  }
+
+  /// Título o canal, sin importar tildes ni mayúsculas.
+  List<Map<String, dynamic>> _coinciden(List<Map<String, dynamic>> lista) =>
+      lista.where((v) {
+        final texto = VideosNinoService.normalizar(
+            '${v['titulo'] ?? ''} ${v['canal'] ?? ''}');
+        return texto.contains(_busqueda);
+      }).toList();
+
+  void _buscar(String texto) {
+    setState(() => _busqueda = VideosNinoService.normalizar(texto));
+    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   void _cambiarFiltro(_Origen o) {
@@ -308,7 +327,17 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
     final acomodados =
         orden.takeWhile((v) => fijadosSet.contains(_idDe(v))).length;
 
-    final lista = enTodos ? orden : _filtrados(d);
+    // ── EL BUSCADOR ───────────────────────────────────────────────────
+    //
+    // Filtra la pestaña en la que esté el padre. Con texto escrito, "Todos"
+    // deja de ser la lista que se arrastra: reordenar una lista filtrada
+    // movería los videos a otro sitio del que el padre ve (los índices son
+    // de la lista corta, no de la entera). Deslizar para quitar o poner de
+    // primero sí sigue funcionando.
+    final buscando = _busqueda.isNotEmpty;
+    final reordenable = enTodos && !buscando;
+    final base = enTodos ? orden : _filtrados(d);
+    final lista = buscando ? _coinciden(base) : base;
 
     return Column(
       children: [
@@ -349,6 +378,8 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
         ],
 
         const SizedBox(height: 10),
+        _Buscador(controller: _buscador, onCambiar: _buscar),
+        const SizedBox(height: 10),
 
         Expanded(
           child: lista.isEmpty
@@ -356,7 +387,9 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
                   icono: enQuitados || enFiltrados
                       ? Icons.check_circle_outline_rounded
                       : Icons.filter_alt_off_outlined,
-                  texto: enQuitados
+                  texto: buscando
+                      ? 'Ningún video coincide con "${_buscador.text.trim()}".'
+                      : enQuitados
                       ? 'No has quitado ningún video.'
                       : enFiltrados
                           ? 'Tus palabras no sacaron ningún video.'
@@ -365,7 +398,7 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
               : CustomScrollView(
                   controller: _scroll,
                   slivers: [
-                    if (enTodos && viendo != null)
+                    if (reordenable && viendo != null)
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                         sliver: SliverToBoxAdapter(
@@ -380,7 +413,7 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
                         padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
                         sliver: SliverToBoxAdapter(child: _PistaFiltrados()),
                       ),
-                    if (enTodos)
+                    if (reordenable)
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                         sliver: SliverToBoxAdapter(
@@ -394,7 +427,7 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
                       ),
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                      sliver: enTodos
+                      sliver: reordenable
                           ? _listaOrdenable(orden, acomodados)
                           : SliverList(
                               delegate: SliverChildBuilderDelegate(
@@ -530,6 +563,64 @@ class _VideosPreviewBodyState extends State<VideosPreviewBody> {
 // Los números salen de `orden`, no de las listas de origen: esas siguen
 // trayendo los videos que el padre quitó.
 // ─────────────────────────────────────────────────────────────────────────────
+/// El campo de búsqueda de la vista previa.
+class _Buscador extends StatefulWidget {
+  final TextEditingController controller;
+  final ValueChanged<String> onCambiar;
+
+  const _Buscador({required this.controller, required this.onCambiar});
+
+  @override
+  State<_Buscador> createState() => _BuscadorState();
+}
+
+class _BuscadorState extends State<_Buscador> {
+  void _limpiar() {
+    widget.controller.clear();
+    widget.onCambiar('');
+    FocusScope.of(context).unfocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: widget.controller,
+        builder: (context, valor, _) => TextField(
+          controller: widget.controller,
+          onChanged: widget.onCambiar,
+          textInputAction: TextInputAction.search,
+          style: GoogleFonts.poppins(fontSize: 13.5, color: AppColors.textPearl),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: 'Buscar por título o canal',
+            hintStyle:
+                GoogleFonts.poppins(fontSize: 13.5, color: AppColors.textMuted),
+            prefixIcon: const Icon(Icons.search_rounded,
+                size: 20, color: AppColors.accentCyan),
+            suffixIcon: valor.text.isEmpty
+                ? null
+                : IconButton(
+                    icon: Icon(Icons.close_rounded,
+                        size: 18, color: AppColors.textMuted),
+                    tooltip: 'Borrar búsqueda',
+                    onPressed: _limpiar,
+                  ),
+            filled: true,
+            fillColor: AppColors.bgField,
+            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FiltroOrigen extends StatelessWidget {
   final List<Map<String, dynamic>> orden;
   final int quitados;
@@ -579,7 +670,7 @@ class _FiltroOrigen extends StatelessWidget {
           final color = opciones[i][3] as Color;
           final sel = origen == activo;
 
-          return GestureDetector(
+          return Tocable(
             onTap: () => onCambiar(origen),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 180),
@@ -994,7 +1085,7 @@ class _TarjetaVideo extends StatelessWidget {
     final etiqueta = _etiquetaOrigen();
     final color = _colorOrigen();
 
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 200),
@@ -1158,7 +1249,7 @@ class _BotonCircular extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         width: 44,
@@ -1184,7 +1275,7 @@ class _BotonRecargar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         width: 44,

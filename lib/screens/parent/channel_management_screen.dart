@@ -4,6 +4,7 @@ import '../../servicces/firestore_service.dart';
 import '../../servicces/youtube_service.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/catalogo_categorias.dart';
+import '../../widgets/common/tocable.dart';
 
 class ChannelManagementScreen extends StatefulWidget {
   final String padreId;
@@ -410,7 +411,7 @@ class _ChannelManagementScreenState extends State<ChannelManagementScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               child: Row(
                 children: [
-                  GestureDetector(
+                  Tocable(
                     onTap: () => Navigator.pop(context),
                     child: Container(
                       width: 44,
@@ -536,7 +537,7 @@ class _CategoriaCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                GestureDetector(
+                Tocable(
                   onTap: onAgregar,
                   child: Container(
                     padding:

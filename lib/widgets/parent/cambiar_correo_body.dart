@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
@@ -133,7 +134,7 @@ class _CorreoHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
-          GestureDetector(
+          Tocable(
             onTap: onBack,
             child: Container(
               width: 44,
@@ -420,7 +421,7 @@ class _ResendSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (puedeReenviar) {
-      return GestureDetector(
+      return Tocable(
         onTap: isLoading ? null : onReenviar,
         child: Container(
           padding: const EdgeInsets.symmetric(
@@ -674,7 +675,7 @@ class _FormCard extends StatelessWidget {
 
           const SizedBox(height: 24),
 
-          GestureDetector(
+          Tocable(
             onTap: isLoading ? null : onAction,
             child: Container(
               width: double.infinity,

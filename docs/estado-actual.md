@@ -51,7 +51,7 @@ cd functions; node clasificar-categorias.js   # autoprueba de la clasificación
 ## 2. Lo que se terminó (en orden)
 
 ### 2.1 Perfil del padre y youtubers por hijo
-- El padre elige foto (`papa`, `mama` en `CatalogoAvatares.padres`), se
+- El padre elige foto (`papa`, `mama` y `padre_<animal>` en `CatalogoAvatares.padres`), se
   guarda en `padres/{uid}.avatar`. Doc: `avatar-perfil-nino.md`.
 - Interruptor de youtubers **por hijo** (`ninos/{id}.youtubers_habilitados`,
   por defecto activo). Apagado: sin botón Canales y sin videos de

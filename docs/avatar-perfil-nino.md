@@ -87,7 +87,8 @@ El padre también elige foto, desde **Mi Perfil**. Se reutiliza todo lo de
 arriba: `AvatarNino` la pinta y `SelectorAvatar.mostrar()` la ofrece, con
 `opciones: CatalogoAvatares.padres` y su propio subtítulo.
 
-- Catálogo aparte (`papa`, `mama`): el selector del niño no le ofrece ser
+- Catálogo aparte (`papa`, `mama` y, desde el 3-11-2026, seis animales con
+  ids `padre_<animal>`: son otros dibujos que los del niño): el selector del niño no le ofrece ser
   "papá". `porId()` busca en las dos listas, así un solo widget pinta todo.
 - Se guarda en `padres/{uid}.avatar`. `FirestoreService.cambiarAvatarPadre()`
   valida contra `CatalogoAvatares.padres` antes de escribir.

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 class ChildRegistrationBody extends StatelessWidget {
   final TextEditingController nombreController;
@@ -11,6 +12,9 @@ class ChildRegistrationBody extends StatelessWidget {
   final bool codigoGenerado;
   final bool esperandoVinculacion;
   final String? codigoVinculacion;
+
+  /// Lo que le queda al código ("9:42"), o null si no vence.
+  final String? venceEn;
   final VoidCallback onBack;
   final VoidCallback onGenerarCodigo;
   final VoidCallback onTapFecha;
@@ -23,6 +27,7 @@ class ChildRegistrationBody extends StatelessWidget {
     required this.codigoGenerado,
     required this.esperandoVinculacion,
     required this.codigoVinculacion,
+    this.venceEn,
     required this.onBack,
     required this.onGenerarCodigo,
     required this.onTapFecha,
@@ -56,6 +61,7 @@ class ChildRegistrationBody extends StatelessWidget {
                       ? _CodigoGeneradoSection(
                           codigoVinculacion: codigoVinculacion!,
                           esperandoVinculacion: esperandoVinculacion,
+                          venceEn: venceEn,
                         )
                       : _FormularioSection(
                           nombreController: nombreController,
@@ -87,7 +93,7 @@ class _RegHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
-          GestureDetector(
+          Tocable(
             onTap: onBack,
             child: Container(
               width: 44,
@@ -227,7 +233,7 @@ class _FormularioSection extends StatelessWidget {
             onTap: onTapFecha,
           ),
           const SizedBox(height: 28),
-          GestureDetector(
+          Tocable(
             onTap: isLoading ? null : onGenerarCodigo,
             child: Container(
               width: double.infinity,
@@ -326,10 +332,12 @@ class _FormularioSection extends StatelessWidget {
 class _CodigoGeneradoSection extends StatefulWidget {
   final String codigoVinculacion;
   final bool esperandoVinculacion;
+  final String? venceEn;
 
   const _CodigoGeneradoSection({
     required this.codigoVinculacion,
     required this.esperandoVinculacion,
+    this.venceEn,
   });
 
   @override
@@ -450,9 +458,12 @@ class _CodigoGeneradoSectionState extends State<_CodigoGeneradoSection>
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  widget.esperandoVinculacion
-                      ? 'Esperando que papá vincule el código...'
-                      : '¡Código listo! Comparte con papá',
+                  (widget.esperandoVinculacion
+                          ? 'Esperando que papá vincule el código...'
+                          : '¡Código listo! Comparte con papá') +
+                      (widget.venceEn == null
+                          ? ''
+                          : '\nVence en ${widget.venceEn}'),
                   style: GoogleFonts.poppins(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -569,7 +580,7 @@ class _CodigoGeneradoSectionState extends State<_CodigoGeneradoSection>
 
               ScaleTransition(
                 scale: _scaleAnim,
-                child: GestureDetector(
+                child: Tocable(
                   onTap: _copiarCodigo,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -786,7 +797,7 @@ class _RegDateField extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        GestureDetector(
+        Tocable(
           onTap: onTap,
           child: Container(
             decoration: BoxDecoration(

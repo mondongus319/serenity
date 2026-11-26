@@ -301,6 +301,32 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
     final ninoId = (nino['id'] ?? '').toString();
     final nombreNino = (nino['nombre'] ?? '').toString();
 
+    // ── SIN VINCULAR: SE VUELVE AL CÓDIGO, NO SE ENTRA ────────────────────
+    //
+    // Antes pedía la contraseña y entraba al perfil, fijando la pantalla. Y
+    // de ahí no se salía: sin padre no hay contra qué validar la contraseña
+    // al salir. Ahora se muestra otra vez el código y el QR, las veces que
+    // haga falta, y solo se entra cuando el padre lo vincula.
+    if ((nino['id_padre'] ?? '').toString().isEmpty) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChildRegistrationScreen(
+            parentEmail: widget.parentEmail,
+            pendiente: (
+              id: ninoId,
+              nombre: nombreNino,
+              codigo: (nino['codigo_vinculacion'] ?? '').toString(),
+              vence: FirestoreService.vencimientoCodigo(nino),
+            ),
+          ),
+        ),
+      );
+      if (!mounted) return;
+      context.read<ParentProvider>().cargarNinosDelDispositivo(_uidCuenta);
+      return;
+    }
+
     // ── COMPUERTA DEL PLAN ────────────────────────────────────────────────
     //
     // Se revisa ANTES de pedir la contraseña. Sin esto quedaba un hueco real:
@@ -1062,14 +1088,36 @@ class _ChildrenListScreenState extends State<ChildrenListScreen> {
         // Mientras carga la lista no se muestra nada: enseñarlo y esconderlo
         // medio segundo después es peor que tardar medio segundo en
         // enseñarlo.
+        //
+        // Y solo a una cuenta que de verdad es el teléfono de un niño. Una
+        // cuenta normal sin hijos vinculados también pasaba el filtro de
+        // arriba, y ahí el botón no hacía nada: esa cuenta es de padre y se
+        // elimina desde "Mi Perfil". La marca `es_dispositivo_nino` lo dice;
+        // un perfil vinculado a OTRA cuenta lo deduce para las vinculadas
+        // antes de que la marca existiera.
         final esPadreDeAlguno = parent.ninos.any(
           (n) => (n as Map)['id_padre'] == _uidCuenta,
         );
-        final mostrarEliminar = !parent.isLoadingNinos && !esPadreDeAlguno;
+        final tienePerfilAjeno = parent.ninos.any((n) {
+          final idPadre = ((n as Map)['id_padre'] ?? '').toString();
+          return idPadre.isNotEmpty && idPadre != _uidCuenta;
+        });
+        final mostrarEliminar = !parent.isLoadingNinos &&
+            !esPadreDeAlguno &&
+            (parent.esDispositivoNino || tienePerfilAjeno);
+
+        // Un perfil cuyo código venció ya no se enseña, aunque el servidor
+        // tarde unos minutos en borrarlo.
+        final ahora = DateTime.now();
+        final ninos = parent.ninos.where((n) {
+          final vence = FirestoreService.vencimientoCodigo(
+              Map<String, dynamic>.from(n as Map));
+          return vence == null || vence.isAfter(ahora);
+        }).toList();
 
         return ChildrenListBody(
           nombrePadre: widget.nombrePadre,
-          ninos: parent.ninos,
+          ninos: ninos,
           isLoading: parent.isLoadingNinos,
           error: parent.errorNinos,
           onBack: () => Navigator.pop(context),

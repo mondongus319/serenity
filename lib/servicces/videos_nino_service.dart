@@ -171,8 +171,25 @@ class VideosNinoService {
     // esta app eso importa más de lo normal — un permiso denegado disfrazado
     // de "Conexión perdida" nos costó horas en su momento.
     avisar('Preparando tus videos...');
+
+    // Se cuenta cualquier fallo: una lista a la que le faltó algo (un canal
+    // caído, una categoría que no cargó) no se guarda, o el niño la tendría
+    // incompleta el día entero.
+    var completa = true;
+    void alFallar() => completa = false;
+
     final futuroNino = FirestoreService.obtenerNino(ninoId);
     final futuroCategorias = FirestoreService.obtenerCategoriasNino(ninoId);
+    // Los youtubers y los canales del padre tampoco esperan (20-11-2026).
+    // Antes iban en fila DETRÁS del perfil: tres viajes a Firestore antes de
+    // poder leer siquiera la lista guardada del día, y con mala señal cada
+    // uno es medio segundo o más. Ninguno necesita las categorías para
+    // pedirse. Los dos atrapan sus propios fallos, así que lanzarlos antes no
+    // deja errores sueltos si el perfil falla.
+    final futuroIdsYoutubers = _idsYoutubers(ninoId, alFallar);
+    final futuroDocsCanales = incluirCanalesPropios
+        ? _canalesDelNino(padreId: padreId, ninoId: ninoId, alFallar: alFallar)
+        : Future.value(const <Map<String, dynamic>>[]);
     final datoNino = await futuroNino;
     final categorias = await futuroCategorias;
 
@@ -221,21 +238,11 @@ class VideosNinoService {
     // se paga en vez de ~850.
     // ═════════════════════════════════════════════════════════════════════
 
-    // Se cuenta cualquier fallo: una lista a la que le faltó algo (un canal
-    // caído, una categoría que no cargó) no se guarda, o el niño la tendría
-    // incompleta el día entero.
-    var completa = true;
-    void alFallar() => completa = false;
-
-    final idsYoutubers = await _idsYoutubers(ninoId, alFallar);
-    final canales = incluirCanalesPropios
-        ? await _canalesDelNino(
-            padreId: padreId,
-            ninoId: ninoId,
-            categoriasIds: categoriasIds,
-            alFallar: alFallar,
-          )
-        : const <Map<String, dynamic>>[];
+    final idsYoutubers = await futuroIdsYoutubers;
+    // Por si el padre quitó una categoría después de agregar un canal en ella.
+    final canales = (await futuroDocsCanales)
+        .where((c) => categoriasIds.contains((c['id_categoria'] ?? '').toString()))
+        .toList();
 
     final clave = claveDeCache(
       dia: DateTime.now(),
@@ -464,26 +471,24 @@ class VideosNinoService {
   static Future<List<Map<String, dynamic>>> _canalesDelNino({
     required String padreId,
     required String ninoId,
-    required Set<String> categoriasIds,
     required void Function() alFallar,
   }) async {
     try {
       final todos =
           await FirestoreService.obtenerTodosCanalesCustom(padreId, ninoId);
 
-      // La consulta ya trae solo los canales de ESTE niño. Aquí se filtra
-      // además por categoría, por si el padre quitó una categoría después de
-      // haber agregado un canal en ella.
+      // La consulta ya trae solo los canales de ESTE niño. El filtro por
+      // categoría (por si el padre quitó una categoría después de agregar un
+      // canal en ella) se hace en `obtener`, al llegar: así esta consulta sale
+      // en el mismo viaje que el perfil, sin esperar las categorías.
       //
       // Y solo los que agregó EL PADRE de este perfil. Las reglas ya
       // impiden crear otros (auditoría C-1), pero la consulta del niño filtra
       // por `uid_nino`, no por padre: si alguno se hubiera colado antes del
       // arreglo, aquí se queda fuera.
-      return todos.where((c) {
-        final catId = (c['id_categoria'] ?? '').toString();
-        return (c['id_padre'] ?? '').toString() == padreId &&
-            categoriasIds.contains(catId);
-      }).toList();
+      return todos
+          .where((c) => (c['id_padre'] ?? '').toString() == padreId)
+          .toList();
     } catch (e) {
       debugPrint('VideosNinoService: fallaron los canales del padre: $e');
       alFallar();
@@ -696,10 +701,10 @@ class VideosNinoService {
   /// eso está la lista de filtrados, donde el padre devuelve lo que sí quiere.
   static String? palabraQueBloquea(String titulo, List<String> palabras) {
     if (palabras.isEmpty) return null;
-    final limpio = _normalizar(titulo);
+    final limpio = normalizar(titulo);
     final enTitulo = limpio.split(' ').where((w) => w.isNotEmpty).toList();
     for (final original in palabras) {
-      final p = _normalizar(original).trim();
+      final p = normalizar(original).trim();
       if (p.isEmpty) continue;
       if (p.contains(' ')) {
         if (' $limpio '.contains(' $p ')) return original;
@@ -713,7 +718,9 @@ class VideosNinoService {
     return null;
   }
 
-  static String _normalizar(String texto) {
+  /// Minúsculas, sin tildes y sin signos. La usan el filtro de palabras y el
+  /// buscador de la vista previa del padre.
+  static String normalizar(String texto) {
     const conTilde = 'áàäâãéèëêíìïîóòöôõúùüûñç';
     const sinTilde = 'aaaaaeeeeiiiiooooouuuunc';
     final b = StringBuffer();

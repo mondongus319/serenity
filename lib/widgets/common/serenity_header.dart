@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../utils/app_colors.dart';
+import 'tocable.dart';
 
 /// ─────────────────────────────────────────────────────────────────────────────
 /// ENCABEZADO ÚNICO DE LA APP — logo + nombre
@@ -90,6 +91,62 @@ class SerenityHeader extends StatelessWidget {
             child: derecha,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// El botón redondo de los encabezados (cambiar perfil, cambiar tema…).
+///
+/// Había tres copias: la de Mis Niños con otro ícono, otro borde y otra
+/// sombra que la de Términos y Perfil. Ahora es una sola, como el encabezado.
+class HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+
+  const HeaderIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Tocable(
+        onTap: onTap,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: AppColors.bgCard,
+            border: Border.all(
+              color: AppColors.accentCyan.withOpacity(
+                AppColors.modoOscuro ? 0.40 : 0.28,
+              ),
+              width: 1.3,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.shadowAccent,
+                blurRadius: 12,
+                spreadRadius: 1,
+              ),
+              BoxShadow(
+                color: AppColors.shadowSecondary,
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Icon(icon, color: AppColors.accentCyan, size: 20),
+        ),
       ),
     );
   }

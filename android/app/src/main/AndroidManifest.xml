@@ -46,6 +46,35 @@
 
     <!--
       ══════════════════════════════════════════════════════════════════
+      TELEVISORES Y PORTÁTILES (Android TV / Google TV y Chromebook)
+
+      Play no ofrece la app a un aparato que no tenga TODO el hardware que
+      el manifiesto exige. Y lo exige sin escribirlo: cada permiso de arriba
+      implica una característica obligatoria. CAMERA implica cámara;
+      ACCESS_FINE_LOCATION implica GPS. Un televisor no tiene ninguna de
+      las dos, y muchos Chromebook no tienen GPS: la app desaparecía de la
+      tienda en esos aparatos sin que nada avisara.
+
+      `required="false"` dice "la uso si está, pero funciono sin ella". La
+      cámara solo sirve para escanear el QR de verificación, y la ubicación
+      la reporta el teléfono del niño: ninguna es imprescindible.
+
+      `leanback` y `touchscreen` en false son los dos que pide Google para
+      aparecer en la tienda de TV: un televisor se maneja con control
+      remoto, no con el dedo.
+      ══════════════════════════════════════════════════════════════════
+    -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.location.network" android:required="false" />
+    <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
+
+    <!--
+      ══════════════════════════════════════════════════════════════════
       ⚠️ ID DE PUBLICIDAD — SE ELIMINA A PROPÓSITO
 
       Nadie escribió este permiso aquí. Llega solo: `firebase_messaging`
@@ -104,6 +133,7 @@
     <application
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner_tv"
         android:label="@string/app_name">
 
         <meta-data
@@ -136,6 +166,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Sin esto la app se instala en el televisor pero no aparece
+                 en su pantalla de inicio. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
 

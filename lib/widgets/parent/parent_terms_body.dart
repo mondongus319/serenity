@@ -737,7 +737,7 @@ class _TermsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SerenityHeader(
-      derecha: _HeaderIconButton(
+      derecha: HeaderIconButton(
         icon: Icons.switch_account_rounded,
         tooltip: 'Cambiar de perfil',
         onTap: onSwitchProfile,
@@ -746,48 +746,6 @@ class _TermsHeader extends StatelessWidget {
   }
 }
 
-// ─── BOTÓN ÍCONO DEL HEADER ───────────────────────────────────────────────────
-class _HeaderIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _HeaderIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: AppColors.bgCard,
-            border: Border.all(
-              color: AppColors.accentCyan.withOpacity(0.4),
-              width: 1.5,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.accentCyan.withOpacity(0.15),
-                blurRadius: 12,
-                spreadRadius: 1,
-              ),
-            ],
-          ),
-          child: Icon(icon, color: AppColors.accentCyan, size: 20),
-        ),
-      ),
-    );
-  }
-}
 
 // ─── SECCIÓN DE TÉRMINO ───────────────────────────────────────────────────────
 class _TermsSection extends StatelessWidget {

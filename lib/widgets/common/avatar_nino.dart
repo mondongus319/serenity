@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../servicces/firestore_service.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/catalogo_avatares.dart';
+import 'tocable.dart';
 
 /// ═══════════════════════════════════════════════════════════════════════════
 /// EL AVATAR DE UN NIÑO — UN SOLO WIDGET PARA TODA LA APP
@@ -129,7 +130,7 @@ class AvatarNino extends StatelessWidget {
 
     if (!editable && onTap == null) return circulo;
 
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Stack(
         clipBehavior: Clip.none,
@@ -303,7 +304,7 @@ class _Opcion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Column(

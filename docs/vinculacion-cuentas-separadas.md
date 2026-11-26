@@ -182,3 +182,48 @@ datos siga diciendo que el correo se usa solo para "Funciones de la app" y
 `functions/auditoria-datos.js` · `public/terminos.html` ·
 `public/privacidad.html` · `firebase.json` (bloque `emulators`, solo local) ·
 `pruebas-reglas/`
+
+---
+
+## El código vence a los 10 minutos (6-11-2026)
+
+### El bug
+
+Un perfil creado y no vinculado se quedaba en la lista del teléfono. Al
+tocarlo pedía la contraseña, entraba y **fijaba la pantalla**, y de ahí no
+se salía: sin padre, `validarClaveNino` no tiene contra qué validar. Y el
+código ya no se podía volver a ver.
+
+### Cómo quedó
+
+- **Tocar un perfil sin vincular abre otra vez el código y el QR**
+  (`ChildRegistrationScreen(pendiente: …)`), sin pedir contraseña. Se puede
+  volver las veces que haga falta; no se entra hasta que el padre lo vincula.
+- **Vence a los 10 minutos** desde `creado_en`. Tres sitios, la misma regla
+  (`codigoVencido` en el servidor, `FirestoreService.vencimientoCodigo` en la
+  app, con pruebas en los dos lados):
+  - `vincularNino` rechaza el código vencido;
+  - `limpiarPerfilesSinVincular` (cada 10 min) los borra con
+    `recursiveDelete`, contraseña incluida;
+  - la lista de la app los esconde al instante, y la pantalla del código
+    cuenta hacia atrás y avisa "El código venció".
+- **Solo vence el perfil recién creado** (`uid_nino` puesto). Uno liberado al
+  eliminar la cuenta del niño tiene `uid_nino: null` y guarda la
+  configuración de una familia: no vence nunca.
+
+### Por qué no "guardarlo solo al vincular"
+
+El teléfono del padre busca el código en Firestore (`vincularNino`), así que
+el perfil tiene que existir ahí mientras espera. Lo que sí se consiguió es
+que no quede nada pasados los 10 minutos.
+
+### ⚠️ Al borrarlo, el listener puede morir con permission-denied
+
+La regla de `get` lee `resource.data`; con el documento borrado no hay
+`resource`, y el listener de la pantalla del código recibe
+`permission-denied` en vez de "no existe". Cerca del vencimiento, la
+pantalla lo trata como "venció".
+
+Medido antes de desplegar: 10 perfiles sin padre; la limpieza borraría 1
+(una prueba de hace 17 min). Los otros 9 no tienen `uid_nino` (APK viejo) y
+no se tocan.

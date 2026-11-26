@@ -11,6 +11,7 @@ import '../../../widgets/auth/login_body.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/sesion.dart';
+import '../../widgets/common/tocable.dart';
 
 
 class LoginScreen extends StatefulWidget {
@@ -302,7 +303,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    GestureDetector(
+                    Tocable(
                       onTap: () async {
                         final picked = await showDatePicker(
                           context: ctx,
@@ -377,7 +378,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
-                    GestureDetector(
+                    Tocable(
                       onTap: fechaSeleccionada == null
                           ? null
                           : () {
@@ -626,7 +627,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: GestureDetector(
+                        child: Tocable(
                           onTap: guardando ? null : () => Navigator.pop(ctx),
                           child: Container(
                             height: 48,
@@ -647,7 +648,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: GestureDetector(
+                        child: Tocable(
                           onTap: guardando
                               ? null
                               : () async {
@@ -878,7 +879,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: GestureDetector(
+                        child: Tocable(
                           onTap: () => Navigator.pop(ctx, null),
                           child: Container(
                             height: 48,
@@ -899,7 +900,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: GestureDetector(
+                        child: Tocable(
                           onTap: () {
                             final pass = passwordCtrl.text.trim();
                             if (pass.isEmpty) {

@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
+import 'package:provider/provider.dart';
+import '../../providers/theme_provider.dart';
 import '../common/avatar_nino.dart';
+import '../common/serenity_header.dart';
+import '../common/tocable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
@@ -25,6 +29,9 @@ class ChildHomeBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Los colores son getters de `AppColors` que leen el modo actual: sin
+    // escuchar el tema, el fondo no se repintaría al cambiarlo.
+    context.watch<ThemeProvider>();
     return Scaffold(
       backgroundColor: AppColors.bgPrimary,
       body: Container(
@@ -77,6 +84,7 @@ class _ChildHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final oscuro = context.watch<ThemeProvider>().modoOscuro;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
@@ -84,7 +92,7 @@ class _ChildHeader extends StatelessWidget {
         children: [
           Tooltip(
             message: 'Cerrar sesión',
-            child: GestureDetector(
+            child: Tocable(
               onTap: onCerrarSesion,
               child: Container(
                 width: 44,
@@ -132,7 +140,13 @@ class _ChildHeader extends StatelessWidget {
             ),
           ),
 
-          const SizedBox(width: 44),
+          // Claro / oscuro, el mismo botón que en el inicio del padre. Va en
+          // el hueco que antes solo centraba el logo.
+          HeaderIconButton(
+            icon: oscuro ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+            tooltip: oscuro ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro',
+            onTap: () => context.read<ThemeProvider>().alternarModo(),
+          ),
         ],
       ),
     );
@@ -200,6 +214,7 @@ class _ChildCard extends StatelessWidget {
           // ── Nombre ──────────────────────────────────────────────────
           Text(
             nombreNino,
+            textAlign: TextAlign.center,
             style: GoogleFonts.poppins(
               fontSize: 24,
               fontWeight: FontWeight.w800,
@@ -297,7 +312,7 @@ class ChildAppButton extends StatelessWidget {
     return AnimatedOpacity(
       opacity: enabled ? 1.0 : 0.45,
       duration: const Duration(milliseconds: 200),
-      child: GestureDetector(
+      child: Tocable(
         onTap: enabled ? onTap : null,
         child: Container(
           width: double.infinity,

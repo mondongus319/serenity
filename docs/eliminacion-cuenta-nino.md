@@ -134,7 +134,13 @@ instrucciones para el revisor**.
 
 ## Quién ve el enlace
 
-Solo quien **no** es padre de ninguno de los perfiles visibles. Un padre con
+Solo quien **no** es padre de ninguno de los perfiles visibles.
+
+**Y además** (6-11-2026) solo una cuenta que de verdad es el teléfono de un
+niño: con la marca `es_dispositivo_nino`, o con algún perfil vinculado a OTRA
+cuenta (las vinculadas antes de la marca). Una cuenta normal sin hijos
+vinculados veía el enlace y no pasaba nada al tocarlo; esa cuenta es de
+padre y se elimina desde *Mi Perfil*. Un padre con
 hijos ya tiene "Eliminar cuenta" en su perfil; repetirlo en la pantalla que
 se abre en el teléfono del niño sería poner al alcance de un niño un botón
 que borra la familia entera.

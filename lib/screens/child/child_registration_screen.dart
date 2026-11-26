@@ -14,9 +14,15 @@ import '../../widgets/child/child_registration_body.dart';
 class ChildRegistrationScreen extends StatefulWidget {
   final String parentEmail;
 
+  /// Un perfil ya creado que todavía espera su código: se abre directo en el
+  /// código y el QR, sin formulario. [vence] null = no vence (ver
+  /// `FirestoreService.vencimientoCodigo`).
+  final ({String id, String nombre, String codigo, DateTime? vence})? pendiente;
+
   const ChildRegistrationScreen({
     super.key,
     this.parentEmail = '',
+    this.pendiente,
   });
 
   @override
@@ -38,6 +44,65 @@ class _ChildRegistrationScreenState extends State<ChildRegistrationScreen> {
   /// Se reinicia con cada código nuevo: el contador protege contra un bucle
   /// de reconexión, no contra que el usuario lo intente otra vez.
   int _reintentosEscucha = 0;
+
+  /// Cuándo vence el código que se muestra, y el reloj que lo cuenta.
+  DateTime? _vence;
+  Timer? _reloj;
+  bool _vencido = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.pendiente;
+    if (p == null) return;
+    _codigoVinculacion = p.codigo;
+    _codigoGenerado = true;
+    _arrancarReloj(p.vence);
+    _iniciarEscuchaVinculacion(p.id, p.nombre);
+  }
+
+  void _arrancarReloj(DateTime? vence) {
+    _vence = vence;
+    _reloj?.cancel();
+    if (vence == null) return;
+    _reloj = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (DateTime.now().isAfter(vence)) {
+        _codigoVencio();
+      } else {
+        setState(() {});
+      }
+    });
+  }
+
+  String? get _venceEn {
+    final v = _vence;
+    if (v == null) return null;
+    final s = v.difference(DateTime.now()).inSeconds.clamp(0, 99999);
+    return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// Pasaron los 10 minutos, o el servidor ya borró el perfil.
+  Future<void> _codigoVencio() async {
+    if (_vencido || !mounted) return;
+    _vencido = true;
+    _reloj?.cancel();
+    _vinculacionSub?.cancel();
+    _vinculacionSub = null;
+    setState(() {
+      _codigoGenerado = false;
+      _codigoVinculacion = null;
+    });
+    await _mostrarDialogoMensaje(
+      icono: Icons.timer_off_outlined,
+      colorIcono: Colors.orangeAccent,
+      titulo: 'El código venció',
+      mensaje: 'Pasaron 10 minutos sin que papá lo vinculara, así que el '
+          'perfil se borró.\n\nCréalo de nuevo cuando papá tenga su teléfono '
+          'a mano.',
+    );
+    if (mounted) Navigator.pop(context);
+  }
 
   Future<void> _mostrarDialogoMensaje({
     required IconData icono,
@@ -107,6 +172,7 @@ class _ChildRegistrationScreenState extends State<ChildRegistrationScreen> {
       codigoGenerado: _codigoGenerado,
       esperandoVinculacion: _vinculacionSub != null,
       codigoVinculacion: _codigoVinculacion,
+      venceEn: _venceEn,
       onBack: () => Navigator.pop(context),
       onGenerarCodigo: _generarCodigo,
       onTapFecha: _seleccionarFechaNacimiento,
@@ -193,6 +259,9 @@ class _ChildRegistrationScreenState extends State<ChildRegistrationScreen> {
           _codigoVinculacion = codigo;
           _codigoGenerado = true;
         });
+        // Reloj del teléfono, no `creado_en`: el del servidor todavía no ha
+        // vuelto. Unos segundos de diferencia no importan.
+        _arrancarReloj(DateTime.now().add(FirestoreService.vigenciaCodigo));
         _reintentosEscucha = 0;
         _iniciarEscuchaVinculacion(id, nombre);
       } else {
@@ -223,7 +292,11 @@ class _ChildRegistrationScreenState extends State<ChildRegistrationScreen> {
     _vinculacionSub?.cancel();
     _vinculacionSub = FirestoreService.streamNino(ninoId).listen(
       (snap) async {
-        if (!snap.exists) return;
+        // Lo borró la limpieza del servidor: el código ya no vale.
+        if (!snap.exists) {
+          _codigoVencio();
+          return;
+        }
         final data = snap.data() as Map<String, dynamic>;
         // ✅ FIX: 'id_padre' es el campo real que escribe crearNino(); se
         // eliminó el fallback a 'idpadre', que nunca existió en Firestore.
@@ -233,6 +306,7 @@ class _ChildRegistrationScreenState extends State<ChildRegistrationScreen> {
         if (idPadre != null && activo) {
           _vinculacionSub?.cancel();
           _vinculacionSub = null;
+          _reloj?.cancel();
 
           final padreIdStr = idPadre.toString();
 
@@ -312,6 +386,19 @@ class _ChildRegistrationScreenState extends State<ChildRegistrationScreen> {
         final codigoError = e is FirebaseException ? e.code : 'desconocido';
         final esPermisos = codigoError == 'permission-denied';
 
+        // Si la limpieza borró el perfil, la regla de lectura ya no tiene
+        // `resource` y el listener muere con permission-denied, no con "no
+        // existe". Cerca del vencimiento, eso es que venció (con margen por
+        // la diferencia de reloj entre el teléfono y el servidor).
+        final vence = _vence;
+        if (esPermisos &&
+            vence != null &&
+            DateTime.now().isAfter(vence.subtract(const Duration(minutes: 2)))) {
+          _codigoVencio();
+          return;
+        }
+        _reloj?.cancel();
+
         // Red: se reintenta una vez, en silencio, sin perder el código.
         if (!esPermisos && _reintentosEscucha < 1) {
           _reintentosEscucha++;
@@ -376,6 +463,7 @@ class _ChildRegistrationScreenState extends State<ChildRegistrationScreen> {
     _nombreController.dispose();
     _fechaNacimientoController.dispose();
     _vinculacionSub?.cancel();
+    _reloj?.cancel();
     super.dispose();
   }
 }

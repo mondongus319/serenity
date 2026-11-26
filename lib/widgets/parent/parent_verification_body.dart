@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
@@ -116,7 +117,7 @@ class _VerifHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
-          GestureDetector(
+          Tocable(
             onTap: onBack,
             child: Container(
               width: 44,
@@ -308,7 +309,7 @@ class _VerifCard extends StatelessWidget {
           const SizedBox(height: 24),
 
           // ── Botón Verificar ─────────────────────────────────────────
-          GestureDetector(
+          Tocable(
             onTap: isLoading ? null : onVerificar,
             child: Container(
               width: double.infinity,
@@ -413,7 +414,7 @@ class _VerifCard extends StatelessWidget {
           const SizedBox(height: 20),
 
           // ── Botón Escanear QR ───────────────────────────────────────
-          GestureDetector(
+          Tocable(
             onTap: onEscanear,
             child: Container(
               width: double.infinity,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CLASE ESTÁTICA — sin cambios en lógica
@@ -308,7 +309,7 @@ class _PasswordSheetState extends State<_PasswordSheet> {
           Row(
             children: [
               Expanded(
-                child: GestureDetector(
+                child: Tocable(
                   onTap: () => Navigator.pop(context, null),
                   child: Container(
                     height: 50,
@@ -336,7 +337,7 @@ class _PasswordSheetState extends State<_PasswordSheet> {
 
               Expanded(
                 flex: 2,
-                child: GestureDetector(
+                child: Tocable(
                   onTap: _onConfirm,
                   child: Container(
                     height: 50,

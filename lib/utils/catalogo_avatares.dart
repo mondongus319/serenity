@@ -66,6 +66,14 @@ class CatalogoAvatares {
   static const List<Avatar> padres = [
     Avatar('papa', 'Papá'),
     Avatar('mama', 'Mamá'),
+    // Con `padre_` delante: son otros dibujos que los del niño, y `leon` ya
+    // está escrito en los perfiles de los niños que lo eligieron.
+    Avatar('padre_leon', 'León'),
+    Avatar('padre_elefante', 'Elefante'),
+    Avatar('padre_dinosaurio', 'Dinosaurio'),
+    Avatar('padre_pinguino', 'Pingüino'),
+    Avatar('padre_tigre', 'Tigre'),
+    Avatar('padre_rinoceronte', 'Rinoceronte'),
   ];
 
   /// El avatar con ese id, o `null` si no existe.

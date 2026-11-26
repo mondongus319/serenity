@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
 import '../common/dialogo_premium.dart';
+import '../common/tocable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
@@ -113,7 +114,7 @@ class _ContentHeader extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          GestureDetector(
+          Tocable(
             onTap: onBack,
             child: Container(
               width: 44,
@@ -190,6 +191,7 @@ class _TitleSection extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           nombreNino,
+          textAlign: TextAlign.center,
           style: GoogleFonts.poppins(
             fontSize: 20,
             fontWeight: FontWeight.w800,
@@ -295,7 +297,7 @@ class CategoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: () {
         if (bloqueada) {
           mostrarDialogoPremium(
@@ -481,7 +483,7 @@ class _BottomBar extends StatelessWidget {
           // Ver los videos de ESTE niño. Va aquí y no en una pestaña global
           // porque la lista depende de sus categorías: con dos hijos con
           // categorías distintas, el padre necesita verlas por separado.
-          GestureDetector(
+          Tocable(
             onTap: onVerVideos,
             child: Container(
               width: double.infinity,
@@ -522,7 +524,7 @@ class _BottomBar extends StatelessWidget {
 
           const SizedBox(height: 10),
 
-          GestureDetector(
+          Tocable(
             // El botón se sigue viendo aunque esté bloqueado: el papá debe
             // saber que la función existe. La pantalla la decide onCanales.
             onTap: onCanales,
@@ -598,7 +600,7 @@ class _BottomBar extends StatelessWidget {
 
           const SizedBox(height: 10),
 
-          GestureDetector(
+          Tocable(
             onTap: isSaving ? null : onGuardar,
             child: Container(
               width: double.infinity,

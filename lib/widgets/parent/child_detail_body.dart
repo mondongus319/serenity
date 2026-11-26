@@ -8,6 +8,7 @@ import 'ubicacion_card.dart';
 import 'uso_semanal_card.dart';
 import 'youtubers_nino_card.dart';
 import 'palabras_bloqueadas_card.dart';
+import '../common/tocable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
@@ -145,7 +146,7 @@ class _DetailHeader extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          GestureDetector(
+          Tocable(
             onTap: onBack,
             child: Container(
               width: 44,
@@ -257,6 +258,7 @@ class _DetailCard extends StatelessWidget {
           // ── Nombre ──────────────────────────────────────────────────
           Text(
             nombreNino,
+            textAlign: TextAlign.center,
             style: GoogleFonts.poppins(
               fontSize: 22,
               fontWeight: FontWeight.w800,
@@ -349,7 +351,7 @@ class DetailAppButton extends StatelessWidget {
     return AnimatedOpacity(
       opacity: enabled ? 1.0 : 0.45,
       duration: const Duration(milliseconds: 200),
-      child: GestureDetector(
+      child: Tocable(
         onTap: enabled ? onTap : null,
         child: Container(
           width: double.infinity,

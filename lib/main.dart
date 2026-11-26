@@ -12,6 +12,12 @@ import 'providers/content_provider.dart';
 import 'providers/child_provider.dart';
 import 'providers/theme_provider.dart';
 import 'utils/app_colors.dart';
+import 'utils/columna_tablet.dart';
+
+const _transicionesTablet = PageTransitionsTheme(builders: {
+  TargetPlatform.android: TransicionesTablet(),
+  TargetPlatform.iOS: TransicionesTablet(),
+});
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -110,6 +116,7 @@ class MyApp extends StatelessWidget {
                 seedColor: AppColors.accentCyan,
                 brightness: Brightness.light,
               ),
+              pageTransitionsTheme: _transicionesTablet,
             ),
             darkTheme: ThemeData(
               brightness: Brightness.dark,
@@ -118,6 +125,7 @@ class MyApp extends StatelessWidget {
                 seedColor: AppColors.accentCyan,
                 brightness: Brightness.dark,
               ),
+              pageTransitionsTheme: _transicionesTablet,
             ),
             home: const SplashScreen(),
           );

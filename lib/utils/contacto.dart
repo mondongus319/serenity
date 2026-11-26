@@ -51,7 +51,7 @@ class Contacto {
 
   /// Fecha de la última actualización de los documentos legales. Debe
   /// coincidir con la de las páginas publicadas.
-  static const String fechaDocumentos = '14 de septiembre de 2026';
+  static const String fechaDocumentos = '24 de septiembre de 2026';
 
   // ── Enlaces publicados (Firebase Hosting) ──────────────────────────────
   static const String urlTerminos =

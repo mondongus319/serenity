@@ -163,7 +163,6 @@ node reparar-duenos.js         # solo mira; --arreglar corrige
 - **`node functions/migrar-seguridad.js --claves`** — cuando la versión
   mínima en Play sea la de la auditoría. Antes NO: el APK viejo busca la
   contraseña en el perfil y sus niños no podrían salir. 33 perfiles.
-- `firebase deploy --only hosting` — `eliminar-cuenta.html` sigue sin subir.
 - `node reparar-duenos.js --borrar-huerfanos` — 3 documentos huérfanos en
   `uso_diario`.
 - Un perfil liberado no se puede reabrir desde una cuenta de niño nueva

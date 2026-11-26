@@ -363,9 +363,13 @@ de `firebase deploy --only functions`.
 
 ### Pendiente que se vio de paso
 
-- **968 de 4.153 videos de canal duran menos de 60 s** (Shorts): la ruta de
-  canales no aplica `MIN_DURACION_SEGUNDOS`, que sí aplica la de búsqueda.
-  Incluye avisos como "Visita nuestro perfil y encuentra el enlace 🔗".
+- ~~**968 de 4.153 videos de canal duran menos de 60 s** (Shorts): la ruta de
+  canales no aplica `MIN_DURACION_SEGUNDOS`, que sí aplica la de búsqueda.~~
+  **Arreglado el 28-10-2026** en las dos rutas de canales (catálogo y
+  youtubers). Medido antes: 1.126 de 4.780 en el catálogo y 245 de 619 en
+  youtubers. Entre 60 y 180 s quedan algunos Shorts (YouTube los acepta hasta
+  3 min), pero ahí también hay videos buenos (El Mundo de Luna, Pocoyó), así
+  que el corte se quedó en 60 s.
 - `Smile and Learn - English` está en el catálogo con videos en inglés.
 
 ---
@@ -464,3 +468,97 @@ Estimado después, con 500 niños: ~6–15 USD/mes. Lo cuidan las pruebas de
   después del video en pantalla, aunque ya los hubiera visto hoy.
 - El aviso "Activar protección" sale ahora en cada entrada al perfil (antes,
   solo la primera vez), antes del de Android.
+
+---
+
+## 10. El padre ve los videos en el mismo feed (28-10-2026)
+
+Tocar un video en la vista previa abre `YoutubeAutoPlayScreen` con
+`esPadre: true`, la lista de `ordenDeReproduccion` y el video tocado como
+`indiceInicial`: deslizar le enseña al padre lo que le saldrá al niño después.
+Un quitado o filtrado se ve de primero y luego sigue la lista.
+
+En modo padre el feed **no escribe `video_actual`** (el "viendo ahora"
+mentiría), no escucha el perfil del niño y no muestra Canales (la galería
+cambia los youtubers del niño). `YoutubePlayerScreen` se borró: era su único
+uso.
+
+---
+
+## 11. Pantalla completa (28-10-2026)
+
+Botón "Completa" en la barra de arriba, para el niño y para el padre. Gira a
+horizontal y oculta las barras del sistema; se sale con el botón de la franja
+derecha o con Atrás. Al salir, el niño vuelve a `immersiveSticky` (kiosco) y
+el padre a `edgeToEdge`.
+
+- **El reproductor no se mueve en el árbol.** Solo pasan a 0 los huecos de
+  `_kAlturaBarra` y `_kAlturaInfo`: mismos widgets, otras medidas. Así no se
+  recrea el WebView ni se corta el video.
+- El `aspectRatio` fijado al crearse no estorba: el `AspectRatio` del paquete
+  recibe restricciones exactas y en ese caso las respeta.
+- El botón de salir va en una franja de `_kFranjaCompleta` px a la derecha,
+  fuera del video: no lo tapa.
+- Dentro no se desliza (las páginas están pensadas para vertical). Al
+  terminar un video pasa solo al siguiente, que sigue en pantalla completa.
+
+---
+
+## 12. Sin búsqueda por palabras clave (7-11-2026)
+
+El catálogo sale **solo de los canales curados** (`canales_admin`). Se quitó
+la búsqueda en YouTube por palabras clave (`keywords.js`,
+`buscarVideosYoutube` y su ciclo en `ejecutarFetch`).
+
+Medido antes de quitarla: funcionaba (7 de 7 corridas, 0 errores), pero
+aportaba **161 de 3.705 videos (4 %)** y gastaba **~4.040 de las 10.000
+unidades diarias de cuota (40 %)**. Era además lo único del catálogo que
+nadie curó: entraba cualquier canal que YouTube encontrara. Sin ella ninguna
+categoría queda vacía; la más corta (cat_7, 3-5 años) se queda en 64 videos.
+
+- La app no leía nada propio de esa ruta (`fuente: "auto"`, `palabra_clave`).
+- `esDirectoOPremiere` se fue con ella sin dejar hueco: un directo en curso
+  o un estreno tiene duración 0 y `MIN_DURACION_SEGUNDOS` ya los saca de las
+  rutas de canales.
+- La cuota liberada queda para los canales del padre (`videosDeCanal`) y los
+  youtubers.
+- Los 161 videos desaparecen solos en la siguiente corrida, que borra y
+  rearma el catálogo.
+
+Para agregar contenido ahora: un canal más en `canales_admin`
+(`importar-canales.js`).
+
+---
+
+## 13. Pausa, adelantar, buscador del padre y lista más rápida (20-11-2026)
+
+- **El ▶ se quedaba puesto con el video sonando.** Salía de una bandera
+  (`_pausadoPorNino`) que solo cambiaba al tocar la pantalla, y el reproductor
+  arranca también por su cuenta (al cargar, al cambiar de video, al cerrar el
+  buscador, al volver de otra app). Ahora es `_enPausa`, copiado del estado
+  real del reproductor activo en `escucharEstado`; tocar decide por ese
+  estado, no por el último toque.
+- **Adelantar con la barra.** `_BarraBuscar`: una franja táctil invisible
+  encima del feed, alineada con `_BarraProgreso` (que vive en la capa del
+  reproductor y no recibe toques). Al arrastrar dibuja la barra gruesa, el
+  punto y el tiempo; al soltar, `seekTo`. Se quita mientras se desliza la
+  página. Funciona igual en pantalla completa.
+- **Buscador en la vista previa del padre** (`_Buscador`). Filtra la pestaña
+  actual por título o canal, sin tildes (`VideosNinoService.normalizar`, la
+  misma que usa el filtro de palabras). Con texto escrito, "Todos" deja de
+  ser arrastrable: reordenar una lista filtrada movería los videos a otro
+  sitio. Deslizar para quitar o poner de primero sigue funcionando.
+- **La lista, en un viaje y no en tres.** En `obtener`, los youtubers y los
+  canales del padre esperaban en fila detrás del perfil antes de poder leer
+  siquiera la lista guardada del día. Ahora se lanzan a la vez que el perfil;
+  los canales se filtran por categoría al llegar. Se mantiene el patrón de
+  lanzar y después esperar (no `Future.wait`, que disfraza un
+  `permission-denied`).
+
+### Lo que queda de espera, y por qué no es de la lista
+
+Con la lista ya en el teléfono, lo que tarda es arrancar el reproductor de
+YouTube (un WebView que baja el código del reproductor y luego el video).
+Ese tiempo no lo controla la app. Lo que sí se puede probar, midiendo en un
+teléfono modesto con `flutter run --release`: montar la reserva solo cuando
+el primer video ya suena, para que los dos WebViews no compitan al arrancar.

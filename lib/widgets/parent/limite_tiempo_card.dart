@@ -12,6 +12,7 @@ import '../../servicces/limite_tiempo_service.dart';
 import '../../servicces/premium_service.dart';
 import '../../utils/app_colors.dart';
 import '../common/dialogo_premium.dart';
+import '../common/tocable.dart';
 
 /// Tarjeta que ve el padre dentro del perfil de su hijo.
 ///
@@ -471,7 +472,7 @@ class _LimiteTiempoCardState extends State<LimiteTiempoCard> {
     Color color,
     VoidCallback onTap,
   ) =>
-      GestureDetector(
+      Tocable(
         onTap: onTap,
         child: Container(
           height: 44,
@@ -588,7 +589,7 @@ class _LimiteTiempoCardState extends State<LimiteTiempoCard> {
                       children:
                           LimiteTiempoService.opcionesMinutos.map((min) {
                         final sel = seleccion == min;
-                        return GestureDetector(
+                        return Tocable(
                           onTap: () => setDlg(() => seleccion = min),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 160),
@@ -655,7 +656,7 @@ class _LimiteTiempoCardState extends State<LimiteTiempoCard> {
                     Row(
                       children: [
                         Expanded(
-                          child: GestureDetector(
+                          child: Tocable(
                             onTap: () => Navigator.pop(ctx),
                             child: Container(
                               height: 46,
@@ -676,7 +677,7 @@ class _LimiteTiempoCardState extends State<LimiteTiempoCard> {
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: GestureDetector(
+                          child: Tocable(
                             onTap: seleccion == null
                                 ? null
                                 : () => Navigator.pop(ctx, seleccion),

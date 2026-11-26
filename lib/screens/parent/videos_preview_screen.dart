@@ -8,8 +8,9 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../servicces/firestore_service.dart';
 import '../../servicces/videos_nino_service.dart';
 import '../../utils/app_colors.dart';
+import '../../utils/columna_tablet.dart';
 import '../../widgets/parent/videos_preview_body.dart';
-import '../child/youtube_player_screen.dart';
+import '../child/youtube_auto_play_screen.dart';
 
 /// Los videos que verá **un** niño.
 ///
@@ -289,16 +290,32 @@ class _VideosPreviewScreenState extends State<VideosPreviewScreen> {
       );
   }
 
+  /// Abre el mismo feed vertical que ve el niño, con SU lista y en SU orden,
+  /// empezando por el video tocado: deslizar enseña lo que le saldrá después.
   void _abrirVideo(Map<String, dynamic> video) {
     final videoId = (video['video_id'] ?? '').toString();
-    if (videoId.isEmpty) return;
+    final d = _datos;
+    if (videoId.isEmpty || d == null) return;
+
+    var lista = VideosNinoService.ordenDeReproduccion(d);
+    var i = lista.indexWhere((v) => _id(v) == videoId);
+    // Un quitado o filtrado no está en la lista del niño: se ve de primero
+    // y después sigue la lista, sin meterlo en ella.
+    if (i < 0) {
+      lista = [video, ...lista];
+      i = 0;
+    }
 
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => YoutubePlayerScreen(
-          videoId: videoId,
-          titulo: (video['titulo'] ?? 'Video').toString(),
+        settings: const RouteSettings(name: kRutaPantallaCompleta),
+        builder: (_) => YoutubeAutoPlayScreen(
+          videos: lista,
+          nombreNino: widget.nombreNino,
+          ninoId: widget.ninoId,
+          esPadre: true,
+          indiceInicial: i,
         ),
       ),
     );

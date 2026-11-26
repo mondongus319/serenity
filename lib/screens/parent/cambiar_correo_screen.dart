@@ -6,6 +6,7 @@ import '../../servicces/auth_service.dart';
 import '../../servicces/firestore_service.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/mensajes_error.dart';
+import '../../widgets/common/tocable.dart';
 
 class CambiarCorreoScreen extends StatefulWidget {
   final String userId;
@@ -89,7 +90,7 @@ class _CambiarCorreoScreenState extends State<CambiarCorreoScreen> {
               const SizedBox(height: 24),
               SizedBox(
                 width: double.infinity,
-                child: GestureDetector(
+                child: Tocable(
                   onTap: () => Navigator.pop(ctx),
                   child: Container(
                     height: 46,
@@ -280,7 +281,7 @@ class _CambiarCorreoScreenState extends State<CambiarCorreoScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               child: Row(
                 children: [
-                  GestureDetector(
+                  Tocable(
                     onTap: () => Navigator.pop(context, null),
                     child: Container(
                       width: 44,
@@ -461,7 +462,7 @@ class BuildFormulario extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 32),
-        GestureDetector(
+        Tocable(
           onTap: isLoading ? null : onEnviar,
           child: Container(
             width: double.infinity,
@@ -611,7 +612,7 @@ class BuildEnviado extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 32),
-        GestureDetector(
+        Tocable(
           onTap: verificando ? null : onVerificar,
           child: Container(
             width: double.infinity,
@@ -664,7 +665,7 @@ class BuildEnviado extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        GestureDetector(
+        Tocable(
           onTap: onVolver,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),

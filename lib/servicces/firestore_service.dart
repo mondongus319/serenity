@@ -271,6 +271,24 @@ class FirestoreService {
   }
 
 
+  /// Cuánto espera un perfil recién creado a que lo vinculen. Pasado esto, el
+  /// servidor lo borra (`limpiarPerfilesSinVincular`) y rechaza su código.
+  static const Duration vigenciaCodigo = Duration(minutes: 10);
+
+  /// Cuándo vence el código de [nino], o `null` si no vence.
+  ///
+  /// La misma regla que `codigoVencido` en functions/index.js: solo vence el
+  /// perfil recién creado (`uid_nino` puesto, sin padre). Uno liberado al
+  /// eliminar la cuenta del niño (`uid_nino: null`) conserva la configuración
+  /// de una familia y no vence nunca.
+  static DateTime? vencimientoCodigo(Map<String, dynamic> nino) {
+    if ((nino['id_padre'] ?? '').toString().isNotEmpty) return null;
+    if ((nino['uid_nino'] ?? '').toString().isEmpty) return null;
+    final creado = nino['creado_en'];
+    if (creado is! Timestamp) return null;
+    return creado.toDate().add(vigenciaCodigo);
+  }
+
   static Future<Map<String, dynamic>> crearNino({
     required String nombre,
     required String fechaNacimiento,
@@ -741,6 +759,16 @@ class FirestoreService {
         SetOptions(merge: true));
     // La contraseña ya no vive en el perfil: vaciar el perfil no la borraba.
     lote.delete(_clavePrivada(ninoId));
+    // Tampoco la clave de eliminación, que vive en el documento del PADRE
+    // (`claves_eliminacion[ninoId]`): cada hijo borrado dejaba la suya ahí
+    // para siempre. Quien elimina es el padre, y su propio documento sí lo
+    // puede escribir.
+    final uid = _uidActual();
+    if (uid != null) {
+      lote.update(_db.collection('padres').doc(uid), {
+        'claves_eliminacion.$ninoId': FieldValue.delete(),
+      });
+    }
     await lote.commit();
 
     await _borrarUsoDiarioDeNinos({ninoId});

@@ -8,6 +8,7 @@ import '../../../widgets/auth/register_body.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/contacto.dart';
+import '../../widgets/common/tocable.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -314,7 +315,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: GestureDetector(
+                        child: Tocable(
                           onTap: () => Navigator.of(context).pop(false),
                           child: Container(
                             height: 46,
@@ -348,7 +349,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: GestureDetector(
+                        child: Tocable(
                           onTap: () => Navigator.of(context).pop(true),
                           child: Container(
                             height: 46,
@@ -706,7 +707,7 @@ class _BotonDocumento extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         height: 38,

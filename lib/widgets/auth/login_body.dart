@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 class LoginBody extends StatelessWidget {
   final TextEditingController emailController;
@@ -239,7 +240,7 @@ class _LoginCard extends StatelessWidget {
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerRight,
-            child: GestureDetector(
+            child: Tocable(
               onTap: onForgotPassword,
               child: Text(
                 '¿Olvidaste tu contraseña?',
@@ -267,7 +268,7 @@ class _LoginCard extends StatelessWidget {
           ),
           const SizedBox(height: 26),
           Center(
-            child: GestureDetector(
+            child: Tocable(
               onTap: onRegister,
               child: RichText(
                 text: TextSpan(
@@ -336,7 +337,7 @@ class _CyanInputField extends StatelessWidget {
           ),
           prefixIcon: Icon(prefixIcon, color: AppColors.accentCyan, size: 20),
           suffixIcon: suffixText != null
-              ? GestureDetector(
+              ? Tocable(
                   onTap: onSuffixTap,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 14),
@@ -379,7 +380,7 @@ class _CyanGradientButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: isLoading ? null : onPressed,
       child: Container(
         width: double.infinity,
@@ -487,7 +488,7 @@ class _SocialButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onPressed,
       child: Container(
         width: double.infinity,

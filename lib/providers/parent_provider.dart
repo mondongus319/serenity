@@ -122,6 +122,9 @@ class ParentProvider extends ChangeNotifier {
   String correoActual = '';
   String tipoRegistro = '';
 
+  /// La marca permanente de `vincularNino` (ver regla-cuenta-de-nino.md).
+  bool esDispositivoNino = false;
+
   bool isLoadingPerfil = false;
   bool isSaving = false;
   bool datosYaCargados = false;
@@ -156,6 +159,7 @@ class ParentProvider extends ChangeNotifier {
         fechaNacimiento = (datos['fecha_nacimiento'] ?? '').toString();
         correoActual = (datos['gmail'] ?? emailFallback).toString();
         tipoRegistro = (datos['tipo_registro'] ?? '').toString();
+        esDispositivoNino = datos['es_dispositivo_nino'] == true;
         datosYaCargados = true;
       }
     } catch (e) {
@@ -522,6 +526,7 @@ class ParentProvider extends ChangeNotifier {
     fechaNacimiento = '';
     correoActual = '';
     tipoRegistro = '';
+    esDispositivoNino = false;
     isLoadingNinos = false;
     isLoadingPerfil = false;
     isSaving = false;

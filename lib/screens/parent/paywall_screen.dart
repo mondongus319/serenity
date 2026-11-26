@@ -5,6 +5,7 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 import '../../servicces/billing_service.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/catalogo_categorias.dart';
+import '../../widgets/common/tocable.dart';
 
 /// La pantalla donde el padre compra Premium.
 ///
@@ -413,7 +414,7 @@ class _TarjetaPlan extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(

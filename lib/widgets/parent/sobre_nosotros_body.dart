@@ -8,7 +8,9 @@ import '../common/serenity_header.dart';
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
 // ─────────────────────────────────────────────────────────────────────────────
 class SobreNosotrosBody extends StatelessWidget {
-  const SobreNosotrosBody({super.key});
+  final VoidCallback onSwitchProfile;
+
+  const SobreNosotrosBody({super.key, required this.onSwitchProfile});
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +22,7 @@ class SobreNosotrosBody extends StatelessWidget {
             const SizedBox(height: 8),
 
             // ── HEADER ────────────────────────────────────────────────────
-            _SobreHeader(),
+            _SobreHeader(onSwitchProfile: onSwitchProfile),
 
             // ── CONTENIDO ─────────────────────────────────────────────────
             Expanded(
@@ -161,11 +163,21 @@ class SobreNosotrosBody extends StatelessWidget {
 // HEADER — logo centrado
 // ─────────────────────────────────────────────────────────────────────────────
 class _SobreHeader extends StatelessWidget {
+  final VoidCallback onSwitchProfile;
+  const _SobreHeader({required this.onSwitchProfile});
+
   @override
   Widget build(BuildContext context) {
     // Antes esta era la única con el logo AL LADO del texto y a 16px,
-    // el doble de grande que las demás. Ahora usa el mismo encabezado.
-    return const SerenityHeader();
+    // el doble de grande que las demás. Ahora usa el mismo encabezado, y
+    // el mismo botón de cambiar perfil que las otras pestañas.
+    return SerenityHeader(
+      derecha: HeaderIconButton(
+        icon: Icons.switch_account_rounded,
+        tooltip: 'Cambiar de perfil',
+        onTap: onSwitchProfile,
+      ),
+    );
   }
 }
 

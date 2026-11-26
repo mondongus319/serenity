@@ -4,6 +4,7 @@ import '../../servicces/firestore_service.dart';
 import '../../servicces/premium_service.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/catalogo_categorias.dart';
+import '../../widgets/common/tocable.dart';
 
 class ChildYoutubersGalleryScreen extends StatefulWidget {
   final String ninoId;
@@ -356,7 +357,7 @@ class _ChildYoutubersGalleryScreenState
                                 ),
                               ),
                               if (searchController.text.isNotEmpty)
-                                GestureDetector(
+                                Tocable(
                                   onTap: () {
                                     searchController.clear();
                                   },
@@ -429,7 +430,7 @@ class _ChildYoutubersGalleryScreenState
                                   final seleccionado =
                                       seleccionados.contains(id);
 
-                                  return GestureDetector(
+                                  return Tocable(
                                     onTap: () => toggleSeleccion(id),
                                     child: AnimatedContainer(
                                       duration:

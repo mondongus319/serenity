@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../utils/app_colors.dart';
 import '../../utils/formato_fecha.dart';
 import '../common/serenity_header.dart';
 import '../common/avatar_nino.dart';
+import '../common/tocable.dart';
 
 class ChildrenListBody extends StatelessWidget {
   final String nombrePadre;
@@ -44,8 +47,17 @@ class ChildrenListBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Los colores son getters de `AppColors` que leen el modo actual: sin
+    // escuchar el tema, la pantalla no se repintaría al cambiarlo.
+    context.watch<ThemeProvider>();
     return Scaffold(
       backgroundColor: AppColors.bgPrimary,
+      // ⚠️ El overflow que salía unos segundos al poner la contraseña. La
+      // hoja de la contraseña ya se acomoda sola al teclado; esta pantalla,
+      // detrás, se encogía para dejarle sitio y la tarjeta de perfiles no
+      // cabía mientras el teclado subía o bajaba. Aquí no hay nada que
+      // escribir, así que no tiene por qué encogerse.
+      resizeToAvoidBottomInset: false,
       body: Container(
         width: double.infinity,
         height: double.infinity,
@@ -69,13 +81,24 @@ class ChildrenListBody extends StatelessWidget {
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: ListCard(
-                    nombrePadre: nombrePadre,
-                    ninos: ninos,
-                    isLoading: isLoading,
-                    error: error,
-                    onAgregarNino: onAgregarNino,
-                    onSeleccionarNino: onSeleccionarNino,
+                  // Con varios perfiles o un teléfono bajo, la tarjeta no
+                  // cabía y se desbordaba igual. Ahora se desplaza, y el
+                  // `minHeight` la deja llenando el hueco como antes.
+                  child: LayoutBuilder(
+                    builder: (context, caja) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints:
+                            BoxConstraints(minHeight: caja.maxHeight),
+                        child: ListCard(
+                          nombrePadre: nombrePadre,
+                          ninos: ninos,
+                          isLoading: isLoading,
+                          error: error,
+                          onAgregarNino: onAgregarNino,
+                          onSeleccionarNino: onSeleccionarNino,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -243,7 +266,7 @@ class _IconBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         width: 44,
@@ -315,15 +338,34 @@ class ListCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            'MIS NIÑOS',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.poppins(
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              color: AppColors.textPearl,
-              height: 1.05,
-            ),
+          // El tema va junto al título y no en el encabezado: allí los dos
+          // lados ya están ocupados (volver y cambiar perfil). El hueco de la
+          // izquierda mantiene el título centrado.
+          Row(
+            children: [
+              const SizedBox(width: 44),
+              Expanded(
+                child: Text(
+                  'MIS NIÑOS',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.poppins(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.textPearl,
+                    height: 1.05,
+                  ),
+                ),
+              ),
+              HeaderIconButton(
+                icon: AppColors.modoOscuro
+                    ? Icons.light_mode_rounded
+                    : Icons.dark_mode_rounded,
+                tooltip: AppColors.modoOscuro
+                    ? 'Cambiar a modo claro'
+                    : 'Cambiar a modo oscuro',
+                onTap: () => context.read<ThemeProvider>().alternarModo(),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Container(
@@ -450,7 +492,7 @@ class AddChildTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         width: double.infinity,
@@ -546,7 +588,7 @@ class ChildTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
@@ -576,6 +618,8 @@ class ChildTile extends StatelessWidget {
                       Expanded(
                         child: Text(
                           nombre,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.poppins(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
@@ -594,50 +638,65 @@ class ChildTile extends StatelessWidget {
                   // fecha llegaba vacía (se leía una clave inexistente). Ya
                   // que ahora sí llega, se formatea a dd/MM/yyyy en vez de
                   // mostrar el ISO crudo "2018-08-16" de Firestore.
-                  if (fechaNacimiento.isNotEmpty)
-                    Text(
-                      FormatoFecha.aVisual(fechaNacimiento),
-                      style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        color: AppColors.textMuted,
+                  const SizedBox(height: 4),
+                  // El globo va DEBAJO del nombre y no a su derecha: ahí le
+                  // quitaba al nombre casi todo el ancho, y con la letra
+                  // grande del sistema "Mariana1" se partía en "Maria / na1".
+                  // `Wrap` baja el globo a otra línea si no cabe junto a la
+                  // fecha, en vez de desbordar.
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (fechaNacimiento.isNotEmpty)
+                        Text(
+                          FormatoFecha.aVisual(fechaNacimiento),
+                          style: GoogleFonts.poppins(
+                            fontSize: 11,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: activo
+                              ? Colors.green.withOpacity(0.12)
+                              : Colors.orange.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: activo
+                                ? Colors.green.withOpacity(0.3)
+                                : Colors.orange.withOpacity(0.3),
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              activo
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.pending_outlined,
+                              color: activo ? Colors.green : Colors.orange,
+                              size: 13,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                activo ? 'Conectado' : 'Pendiente',
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: activo ? Colors.green : Colors.orange,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: activo
-                    ? Colors.green.withOpacity(0.12)
-                    : Colors.orange.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: activo
-                      ? Colors.green.withOpacity(0.3)
-                      : Colors.orange.withOpacity(0.3),
-                  width: 1,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    activo
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.pending_outlined,
-                    color: activo ? Colors.green : Colors.orange,
-                    size: 13,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    activo ? 'Conectado' : 'Pendiente',
-                    style: GoogleFonts.poppins(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: activo ? Colors.green : Colors.orange,
-                    ),
+                    ],
                   ),
                 ],
               ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 class RegisterBody extends StatelessWidget {
   final TextEditingController primerNombreController;
@@ -110,7 +111,7 @@ class _RegisterHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
-          GestureDetector(
+          Tocable(
             onTap: onBack,
             child: Container(
               width: 44,
@@ -439,7 +440,7 @@ class _CyanRegisterField extends StatelessWidget {
               prefixIcon:
                   Icon(prefixIcon, color: AppColors.accentCyan, size: 18),
               suffixIcon: suffixText != null
-                  ? GestureDetector(
+                  ? Tocable(
                       onTap: onSuffixTap,
                       child: Padding(
                         padding: const EdgeInsets.only(right: 10),
@@ -496,7 +497,7 @@ class _CyanDateField extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        GestureDetector(
+        Tocable(
           onTap: onTap,
           child: Container(
             decoration: BoxDecoration(
@@ -552,7 +553,7 @@ class _CyanGradientButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: isLoading ? null : onPressed,
       child: Container(
         width: double.infinity,

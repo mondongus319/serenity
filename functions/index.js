@@ -9,7 +9,6 @@ const { categoriasDelVideo }  = require("./clasificar-categorias");
 // xml2js de functions/package.json cuando despliegues.
 const admin                   = require("firebase-admin");
 const axios                   = require("axios");
-const KEYWORDS                = require("./keywords");
 const crypto                  = require("crypto");
 
 
@@ -53,12 +52,8 @@ const LIMITE_SEGUNDOS_CORTE = 420;
 // de canales y te quedas corto de tiempo, este es el número a subir.
 const CONCURRENCIA_CANALES = 6;
 
-const MAX_RESULTS_POR_KEYWORD   = 8;
-const MAX_DURACION_KEYWORDS_SEG = 20 * 60;
 const MAX_DURACION_CANALES_SEG  = 3 * 60 * 60;
 const MIN_DURACION_SEGUNDOS     = 60;
-const IDIOMA                    = "es";
-const REGION                    = "CO";
 
 
 const TITULOS_EXCLUIDOS = [
@@ -84,12 +79,6 @@ function esTituloExcluido(titulo) {
   if (!titulo) return false;
   const lower = titulo.toLowerCase();
   return TITULOS_EXCLUIDOS.some((t) => lower.includes(t));
-}
-
-
-function esDirectoOPremiere(snippet) {
-  const lbc = snippet?.liveBroadcastContent;
-  return lbc === "live" || lbc === "upcoming";
 }
 
 
@@ -236,42 +225,6 @@ async function limpiarVideosYoutubers() {
 
   console.log(`Serenity: videos_youtubers limpiado: ${totalBorrados} videos borrados.`);
   return totalBorrados;
-}
-
-
-async function buscarVideosYoutube(keyword, apiKey) {
-  const searchRes = await axios.get("https://www.googleapis.com/youtube/v3/search", {
-    params: {
-      part:              "snippet",
-      q:                 keyword,
-      type:              "video",
-      videoEmbeddable:   true,
-      relevanceLanguage: IDIOMA,
-      regionCode:        REGION,
-      maxResults:        MAX_RESULTS_POR_KEYWORD,
-      safeSearch:        "strict",
-      key:               apiKey,
-    },
-    timeout: 10000,
-  });
-
-  const videoIds = searchRes.data.items
-    .map((item) => item.id.videoId)
-    .filter(Boolean)
-    .join(",");
-
-  if (!videoIds) return [];
-
-  const detailRes = await axios.get("https://www.googleapis.com/youtube/v3/videos", {
-    params: {
-      part: "contentDetails,snippet,statistics",
-      id:   videoIds,
-      key:  apiKey,
-    },
-    timeout: 10000,
-  });
-
-  return detailRes.data.items;
 }
 
 
@@ -621,6 +574,9 @@ async function ejecutarFetchCanalesAdmin(apiKey, onProgreso) {
         const meta = duracionMap[v.video_id];
         if (!meta) return false;
         if (meta.duracion_segundos > MAX_DURACION_CANALES_SEG) return false;
+        // Shorts. Antes solo la ruta de búsqueda aplicaba el mínimo, y por
+        // aquí entraban 1.126 videos de menos de 60 s (medido el 28-10-2026).
+        if (meta.duracion_segundos < MIN_DURACION_SEGUNDOS) return false;
         return true;
       });
 
@@ -768,7 +724,10 @@ async function ejecutarFetchCanalesYoutubers(apiKey) {
 
       const videosFiltrados = videosPretitulo.filter((v) => {
         const meta = duracionMap[v.video_id];
-        return meta && meta.duracion_segundos <= MAX_DURACION_CANALES_SEG;
+        // El mínimo deja fuera los Shorts (245 de 619 videos de youtubers).
+        return meta &&
+          meta.duracion_segundos >= MIN_DURACION_SEGUNDOS &&
+          meta.duracion_segundos <= MAX_DURACION_CANALES_SEG;
       });
 
       if (!videosFiltrados.length) continue;
@@ -881,88 +840,22 @@ async function ejecutarFetch(apiKey) {
   const borrados = await limpiarCatalogo();
 
   estado.borrados_anteriores = borrados;
-  await guardarAvance("keywords");
 
+  // ── SIN BÚSQUEDA POR PALABRAS CLAVE (7-11-2026) ─────────────────────────
+  //
+  // Antes, aquí iban 40 búsquedas en YouTube (`keywords.js`). Medido antes
+  // de quitarlas: 0 errores, pero aportaban 161 de 3.705 videos (4 %) y
+  // gastaban ~4.040 de las 10.000 unidades diarias de cuota (40 %). Y eran
+  // lo único del catálogo que nadie curó: cualquier canal podía entrar. El
+  // catálogo sale ahora solo de `canales_admin`.
+  //
+  // `esDirectoOPremiere` se fue con ellas sin dejar hueco: un directo en
+  // curso o un estreno tiene duración 0, y las rutas de canales ya los sacan
+  // con `MIN_DURACION_SEGUNDOS`.
   let totalGuardados = 0;
   let totalOmitidos  = 0;
   let totalErrores   = 0;
 
-  for (const entrada of KEYWORDS) {
-    const { categoriaId, categoriaNombre, keyword } = entrada;
-    const rangoEdad = normalizarRango(entrada.rangoEdad);
-
-    try {
-      const videos = await buscarVideosYoutube(keyword, apiKey);
-
-      const videoIds = videos.map((v) => v.id).filter(Boolean);
-      const existentesSnap = await Promise.all(
-        videoIds.map((id) => db.collection("videos_catalogo").doc(id).get())
-      );
-      const existentesMap = {};
-      existentesSnap.forEach((snap) => { if (snap.exists) existentesMap[snap.id] = snap; });
-
-      for (const video of videos) {
-        const videoId  = video.id;
-        const snippet  = video.snippet;
-        const detalles = video.contentDetails;
-        const duracion = parseDuracionISO(detalles?.duration);
-
-        if (esDirectoOPremiere(snippet)) { totalOmitidos++; continue; }
-        if (duracion > MAX_DURACION_KEYWORDS_SEG || duracion < MIN_DURACION_SEGUNDOS) { totalOmitidos++; continue; }
-        if (esTituloExcluido(snippet?.title)) { totalOmitidos++; continue; }
-
-        const docRef = db.collection("videos_catalogo").doc(videoId);
-
-        if (existentesMap[videoId]) {
-          const updateData = mergeCategoriaEnDocExistente(
-            existentesMap[videoId].data(), categoriaId, categoriaNombre, rangoEdad
-          );
-          if (updateData) { await docRef.update(updateData); totalGuardados++; }
-          else totalOmitidos++;
-          continue;
-        }
-
-        const { categorias_info, categorias_rango } = construirCategoriasInfo([
-          { categoriaId, categoriaNombre, rangoEdad },
-        ]);
-
-        await docRef.set({
-          video_id:          videoId,
-          titulo:            snippet?.title                      ?? "",
-          // Sin descripción: la app nunca la muestra y era más de la mitad de
-          // cada documento (880 de 1.556 bytes, medido el 23-10-2026). Cada
-          // lectura baja el documento entero, así que se pagaba en datos.
-          canal:             snippet?.channelTitle               ?? "",
-          canal_id:          snippet?.channelId                  ?? "",
-          thumbnail:         snippet?.thumbnails?.high?.url
-                          ?? snippet?.thumbnails?.medium?.url
-                          ?? snippet?.thumbnails?.default?.url
-                          ?? "",
-          duracion_iso:      detalles?.duration                  ?? "",
-          duracion_segundos: duracion,
-          categorias_info:   categorias_info,
-          categorias_rango:  categorias_rango,
-          palabra_clave:     keyword,
-          activo:            true,
-          fuente:            "auto",
-          fecha_agregado:    admin.firestore.FieldValue.serverTimestamp(),
-          actualizado_en:    admin.firestore.FieldValue.serverTimestamp(),
-        });
-
-        totalGuardados++;
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 300));
-
-    } catch (err) {
-      totalErrores++;
-      console.error(`Serenity: Error en keyword [${keyword}]:`, err.message);
-    }
-  }
-
-  estado.guardados = totalGuardados;
-  estado.omitidos  = totalOmitidos;
-  estado.errores   = totalErrores;
   await guardarAvance("canales_admin");
 
   // ✅ Se le pasa un callback de progreso que se ejecuta canal por canal.
@@ -1083,6 +976,48 @@ async function ejecutarFetchYoutubers(apiKey) {
     throw err;
   }
 }
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PERFILES QUE NADIE VINCULÓ
+//
+// Un perfil recién creado espera su código 10 minutos. Si nadie lo vincula,
+// se borra: antes se quedaba para siempre en la lista del teléfono, se podía
+// abrir con su contraseña y fijar la pantalla, y de ahí no se salía — sin
+// padre, `validarClaveNino` no tiene contra qué validar.
+//
+// No se puede "no guardarlo hasta vincular": el teléfono del padre busca el
+// código en Firestore, así que el perfil tiene que estar ahí mientras espera.
+//
+// Solo vence el perfil RECIÉN CREADO (`uid_nino` puesto). Uno liberado al
+// eliminar la cuenta del niño llega con `uid_nino: null` y guarda las
+// categorías, la contraseña y el historial de una familia: ese no se toca.
+//
+// Se borra de verdad, contra la regla de "nunca se borra, se marca": un
+// perfil que nunca se vinculó no tiene historial ni referencias que cuidar.
+// La app usa la misma regla (`FirestoreService.vencimientoCodigo`).
+// ═══════════════════════════════════════════════════════════════════════════
+const VIGENCIA_CODIGO_MS = 10 * 60 * 1000;
+
+function codigoVencido(d, ahora = Date.now()) {
+  if (d.id_padre || !d.uid_nino) return false;
+  const creado = d.creado_en?.toMillis?.();
+  return typeof creado === "number" && ahora - creado > VIGENCIA_CODIGO_MS;
+}
+
+exports.limpiarPerfilesSinVincular = onSchedule(
+  { schedule: "every 10 minutes", timeZone: "America/Bogota" },
+  async () => {
+    // Solo `id_padre == null`: sin índice compuesto, y son pocos.
+    const snap = await db.collection("ninos").where("id_padre", "==", null).get();
+    const vencidos = snap.docs.filter((d) => codigoVencido(d.data()));
+    // `recursiveDelete` se lleva también `privado/clave`, la contraseña.
+    for (const doc of vencidos) await db.recursiveDelete(doc.ref);
+    if (vencidos.length) {
+      console.log(`Serenity [limpieza]: ${vencidos.length} perfil(es) sin vincular borrados.`);
+    }
+  }
+);
 
 
 exports.fetchYoutubersScheduled = onSchedule(
@@ -1895,6 +1830,16 @@ async function vincularNinoImpl(request) {
     }
 
     const docNino = q.docs[0];
+
+    // Un código que nadie usó en 10 minutos ya no vale, aunque la limpieza
+    // programada todavía no haya borrado el perfil.
+    if (codigoVencido(docNino.data())) {
+      return {
+        success: false,
+        message:
+          "Ese código venció. En el teléfono del niño, crea el perfil de nuevo.",
+      };
+    }
 
     // ── 2. El plan del padre ──────────────────────────────────────────────
     //

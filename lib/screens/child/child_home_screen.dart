@@ -175,6 +175,12 @@ class _ChildHomeScreenState extends State<ChildHomeScreen> {
   }
 
   Future<void> _iniciarModoNino() async {
+    // Se llama desde initState: sin esperar al primer cuadro, `showDialog`
+    // corre antes de que termine y busca Localizations en un contexto que
+    // aún no puede depender de nada ("dependOnInheritedWidgetOfExactType
+    // was called before initState() completed"). Antes lo tapaba el `await`
+    // de SharedPreferences que había cuando el aviso salía solo una vez.
+    await WidgetsBinding.instance.endOfFrame;
     await _mostrarOnboardingSiNecesario();
     await KioskService.bloquear();
   }

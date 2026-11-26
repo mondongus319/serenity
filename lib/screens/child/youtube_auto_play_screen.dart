@@ -10,6 +10,7 @@ import '../../servicces/firestore_service.dart';
 import '../../servicces/videos_nino_service.dart';
 import '../../utils/app_colors.dart';
 import 'child_youtubers_gallery_screen.dart';
+import '../../widgets/common/tocable.dart';
 
 class YoutubeAutoPlayScreen extends StatefulWidget {
   final List<Map<String, dynamic>> videos;
@@ -17,11 +18,21 @@ class YoutubeAutoPlayScreen extends StatefulWidget {
   final String nombreNino;
   final String ninoId;
 
+  /// Lo abre el padre desde su vista previa: el mismo feed, pero sin tocar
+  /// el perfil del niño. Si reportara `video_actual`, el "viendo ahora" de
+  /// la vista previa diría que el niño ve lo que en realidad ve el padre.
+  final bool esPadre;
+
+  /// El video que el padre tocó en la lista.
+  final int indiceInicial;
+
   const YoutubeAutoPlayScreen({
     super.key,
     required this.videos,
     required this.nombreNino,
     required this.ninoId,
+    this.esPadre = false,
+    this.indiceInicial = 0,
   });
 
   @override
@@ -78,6 +89,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
 
   final TextEditingController searchController = TextEditingController();
   final FocusNode searchFocus = FocusNode();
+
+  /// Foco del feed en sí, para el control remoto. Ver [_teclaDelFeed].
+  final FocusNode _focoFeed = FocusNode(debugLabel: 'feed');
   bool mostrarBuscador = false;
   List<Map<String, dynamic>> resultados = [];
   bool buscandoActivo = false;
@@ -125,9 +139,15 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   String? _retirado;
 
   // ── GESTOS ESTILO TIKTOK ───────────────────────────────────────────────
-  /// El niño tocó la pantalla para pausar. Se lleva aparte del estado del
-  /// reproductor para no reconstruir la pantalla en cada tic de posición.
-  bool _pausadoPorNino = false;
+  /// El reproductor activo está en pausa: es lo que enseña el ▶.
+  ///
+  /// ⚠️ Sale del ESTADO REAL del reproductor, no de los toques. Antes era
+  /// una bandera que solo cambiaba al tocar la pantalla, y el reproductor
+  /// arranca también por su cuenta (al cargar, al cambiar de video, al
+  /// cerrar el buscador, al volver de otra app): el ▶ se quedaba puesto con
+  /// el video sonando. Se copia aquí solo cuando cambia, para no reconstruir
+  /// la pantalla en cada tic de posición.
+  bool _enPausa = false;
 
   /// Mantiene el dedo apretado: el video va a 2x mientras no lo suelte.
   bool _rapido = false;
@@ -137,6 +157,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   /// así no hay un destello negro entre un video y el siguiente. Al
   /// destaparse, la miniatura se funde en vez de desaparecer de golpe.
   bool _videoVisible = false;
+
+  /// Video en horizontal ocupando toda la pantalla. Ver `_alternarPantallaCompleta`.
+  bool _pantallaCompleta = false;
 
   // ═══════════════════════════════════════════════════════════════════════
   // EL FEED VERTICAL
@@ -168,12 +191,18 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   void initState() {
     super.initState();
     _videos = List<Map<String, dynamic>>.from(widget.videos);
+    if (_videos.isNotEmpty) {
+      indice = widget.indiceInicial.clamp(0, _videos.length - 1);
+    }
     _paginas = PageController(initialPage: indice);
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     _iniciarControladores();
     _armarVigia();
-    FirestoreService.reportarVideoActual(widget.ninoId, _idActivo);
     searchController.addListener(onSearchChanged);
+    // El padre edita la lista en su vista previa, no aquí: no hay cambios
+    // que escuchar, y cada recarga costaría lecturas de Firestore.
+    if (widget.esPadre) return;
+    FirestoreService.reportarVideoActual(widget.ninoId, _idActivo);
     _escucharCambiosDelPadre();
   }
 
@@ -353,12 +382,47 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       ..removeListener(onSearchChanged)
       ..dispose();
     searchFocus.dispose();
+    _focoFeed.dispose();
     _paginas.dispose();
     for (final c in _ctrls) {
       c.dispose();
     }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    if (_pantallaCompleta) SystemChrome.setEnabledSystemUIMode(_modoSistemaNormal);
     super.dispose();
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // PANTALLA COMPLETA
+  //
+  // La pantalla está fija en vertical, así que girar el teléfono no hace
+  // nada: hace falta un botón. Al tocarlo se gira a horizontal y se ocultan
+  // las barras del sistema.
+  //
+  // ⚠️ El reproductor NO se mueve a otra parte del árbol (eso es lo que hacía
+  // `YoutubePlayerBuilder`, y es la trampa de `MissingPluginException`). Sigue
+  // en su capa fija: solo se encogen a 0 los huecos de la barra y de la
+  // información. El video sigue sonando, sin recargarse.
+  //
+  // El paquete fija `aspectRatio` al crearse, pero no estorba: su `AspectRatio`
+  // recibe restricciones exactas (el `Expanded` y el ancho de pantalla) y en
+  // ese caso las respeta e ignora la proporción. YouTube encaja el video con
+  // franjas negras, sin recortar nada.
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /// El niño ya vive en modo inmersivo (`child_home_screen`, modo kiosco); el
+  /// padre, con sus barras normales.
+  SystemUiMode get _modoSistemaNormal =>
+      widget.esPadre ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky;
+
+  void _alternarPantallaCompleta() {
+    final completa = !_pantallaCompleta;
+    setState(() => _pantallaCompleta = completa);
+    SystemChrome.setPreferredOrientations(completa
+        ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+        : [DeviceOrientation.portraitUp]);
+    SystemChrome.setEnabledSystemUIMode(
+        completa ? SystemUiMode.immersiveSticky : _modoSistemaNormal);
   }
 
   // ── EL ANIMAL DECORATIVO SE FUE CON EL DISEÑO VIEJO ──────────────────
@@ -540,6 +604,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       Future.microtask(controller.play);
     }
 
+    final enPausa = v.playerState == PlayerState.paused;
+    if (enPausa != _enPausa) setState(() => _enPausa = enPausa);
+
     // Empezó a sonar: el vigía ya no hace falta.
     if (v.playerState == PlayerState.playing) {
       _vigia?.cancel();
@@ -600,7 +667,9 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       videoBuscado = null;
       mostrarSiguiente = false;
       avanzando = false;
-      _pausadoPorNino = false;
+      // La reserva estaba congelada en pausa hasta su `play()`: sin esto
+      // asomaría el ▶ un instante en la página nueva.
+      _enPausa = false;
       if (usarReserva) {
         _activo = 1 - _activo;
         yaInicio = true;
@@ -630,7 +699,7 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     _precargarVecinas(nuevo);
     _podarRetirado();
     // Para que el padre vea, desde su vista previa, en qué video va.
-    FirestoreService.reportarVideoActual(widget.ninoId, id);
+    if (!widget.esPadre) FirestoreService.reportarVideoActual(widget.ninoId, id);
     _prepararReserva(nuevo + 1);
   }
 
@@ -740,17 +809,76 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   /// Un toque en cualquier punto de la pantalla pausa o reanuda.
   void _alternarPausa() {
     if (_videos.isEmpty) return;
-    setState(() => _pausadoPorNino = !_pausadoPorNino);
-    _pausadoPorNino ? controller.pause() : controller.play();
+    // Se decide por lo que hace el reproductor, no por el último toque.
+    _enPausa ? controller.play() : controller.pause();
+  }
+
+  // ── CONTROL REMOTO Y TECLADO (TV, Chromebook) ───────────────────────
+  //
+  // Sin dedo no hay deslizar ni tocar. Mientras el foco está en el feed:
+  //   ↑ ↓          cambian de video, como deslizar;
+  //   OK / Enter   pausa o reanuda, como tocar;
+  //   ← →          llevan el foco a los botones (Salir, Canales, Buscar).
+  // Desde un botón, ↑ ↓ siguen la navegación normal y, si no hay nada en
+  // esa dirección, el foco vuelve al feed.
+  //
+  // Va en `onKeyEvent` de un `Focus` y no en `CallbackShortcuts`: OK sobre
+  // un botón debe activar el botón, no pausar. `onKeyEvent` puede devolver
+  // `ignored` y dejar pasar la tecla; un atajo se la quedaría siempre.
+  KeyEventResult _teclaDelFeed(FocusNode _, KeyEvent e) {
+    if (e is KeyUpEvent || mostrarBuscador) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final vertical =
+        k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp;
+
+    if (!_focoFeed.hasPrimaryFocus) {
+      if (!vertical) return KeyEventResult.ignored;
+      final enfocado = FocusManager.instance.primaryFocus;
+      final movio = enfocado?.focusInDirection(
+            k == LogicalKeyboardKey.arrowDown
+                ? TraversalDirection.down
+                : TraversalDirection.up,
+          ) ??
+          false;
+      if (!movio) _focoFeed.requestFocus();
+      return KeyEventResult.handled;
+    }
+
+    if (vertical) {
+      if (_pantallaCompleta || _videos.isEmpty) return KeyEventResult.handled;
+      final destino = (indice + (k == LogicalKeyboardKey.arrowDown ? 1 : -1))
+          .clamp(0, _videos.length - 1);
+      if (destino != indice) {
+        _paginas.animateToPage(
+          destino,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.space ||
+        k == LogicalKeyboardKey.mediaPlayPause) {
+      _alternarPausa();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowRight) {
+      _focoFeed.nextFocus();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowLeft) {
+      _focoFeed.previousFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   /// Mantener el dedo apretado = 2x; al soltarlo vuelve a velocidad normal.
   void _cambiarVelocidad(bool rapido) {
     if (_videos.isEmpty) return;
-    setState(() {
-      _rapido = rapido;
-      if (rapido) _pausadoPorNino = false;
-    });
+    setState(() => _rapido = rapido);
     controller.setPlaybackRate(rapido ? 2.0 : 1.0);
     if (rapido) controller.play();
   }
@@ -796,7 +924,6 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
       mostrarBuscador = false;
       buscandoActivo = false;
       resultados = [];
-      _pausadoPorNino = false;
     });
 
     controller.play();
@@ -885,7 +1012,6 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
     if (resultado == true) debugPrint('Youtubers cambiados desde la galería');
 
     if (!mounted) return;
-    setState(() => _pausadoPorNino = false);
     controller.play();
   }
 
@@ -893,6 +1019,11 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
   Widget build(BuildContext context) {
     return WillPopScope(
           onWillPop: () async {
+            // Atrás en pantalla completa vuelve al feed, como en YouTube.
+            if (_pantallaCompleta) {
+              _alternarPantallaCompleta();
+              return false;
+            }
             if (mostrarBuscador) {
               cerrarBuscador();
               return false;
@@ -901,7 +1032,11 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
             controller.pause();
             return true;
           },
-          child: Scaffold(
+          child: Focus(
+            focusNode: _focoFeed,
+            autofocus: true,
+            onKeyEvent: _teclaDelFeed,
+            child: Scaffold(
             backgroundColor: Colors.black,
             resizeToAvoidBottomInset: false,
             body: Stack(
@@ -960,12 +1095,18 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
                       scrollDirection: Axis.vertical,
                       // Mientras el buscador está abierto el dedo del niño
                       // escribe, no navega.
-                      physics: mostrarBuscador
+                      // En pantalla completa tampoco: las páginas están
+                      // pensadas para vertical y no coincidirían con el video.
+                      physics: mostrarBuscador || _pantallaCompleta
                           ? const NeverScrollableScrollPhysics()
                           : const PageScrollPhysics(),
                       itemCount: _videos.isEmpty ? 1 : _videos.length,
                       itemBuilder: (context, i) {
-                        if (_videos.isEmpty) return const SizedBox.shrink();
+                        // Página vacía en pantalla completa: el feed sigue
+                        // encima para recibir el toque (pausa) y el 2x.
+                        if (_videos.isEmpty || _pantallaCompleta) {
+                          return const SizedBox.shrink();
+                        }
                         return _PaginaDeVideo(
                           video: _videos[i],
                           // El contador es de la sesión, no de la página.
@@ -976,22 +1117,66 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
                           // miniatura.
                           dejarVerVideo: (i == indice && _videoVisible) ||
                               (i == _indiceReserva && _reservaLista),
-                          pausado: i == indice && _pausadoPorNino,
+                          pausado: i == indice && _enPausa,
                         );
                       },
                     ),
                   ),
                 ),
 
+                // Adelantar o devolver arrastrando la barra de progreso. Va
+                // encima del feed porque la barra de verdad vive en la capa
+                // del reproductor, que no recibe toques. Mientras se desliza
+                // la página se quita: la barra de abajo viaja con su video.
+                if (_videos.isNotEmpty && !_arrastrando && !mostrarBuscador)
+                  _BarraBuscar(
+                    controller: controller,
+                    pantallaCompleta: _pantallaCompleta,
+                  ),
+
                 if (_rapido) const _AvisoRapido(),
 
-                if (indice == 0 && !mostrarBuscador && !_arrastrando)
+                if (indice == 0 &&
+                    !mostrarBuscador &&
+                    !_arrastrando &&
+                    !_pantallaCompleta)
                   const _PistaDeslizar(),
 
-                if (!mostrarBuscador)
+                if (_pantallaCompleta) ...[
+                  if (_enPausa)
+                    Center(
+                      child: IgnorePointer(
+                        child: Icon(
+                          Icons.play_arrow_rounded,
+                          size: 72,
+                          color: Colors.white.withOpacity(0.85),
+                        ),
+                      ),
+                    ),
+                  // En la franja de la derecha, fuera del video: no se tapa
+                  // el reproductor (términos de YouTube).
+                  SafeArea(
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12, right: 4),
+                        child: _BotonCircular(
+                          icono: Icons.fullscreen_exit_rounded,
+                          etiqueta: 'Salir',
+                          onTap: _alternarPantallaCompleta,
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else if (!mostrarBuscador)
                   _BarraSuperior(
+                    onPantallaCompleta: _alternarPantallaCompleta,
                     onSalir: volverAtras,
-                    onCanales: _youtubersHabilitados ? abrirCanales : null,
+                    // La galería cambia los youtubers DEL NIÑO: no es del
+                    // padre, que los elige desde el detalle del hijo.
+                    onCanales: _youtubersHabilitados && !widget.esPadre
+                        ? abrirCanales
+                        : null,
                     onBuscar: abrirBuscador,
                     buscandoDestacado: reproducirVideoBuscado,
                   ),
@@ -1006,6 +1191,7 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
                   ),
               ],
             ),
+          ),
           ),
         );
   }
@@ -1073,11 +1259,17 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
                 : (suPagina - pagina) * caja.maxHeight;
             return Transform.translate(offset: Offset(0, dy), child: hijo);
           },
+          // En pantalla completa cambian las medidas, NUNCA los widgets: el
+          // árbol queda igual y el reproductor no se recrea.
           child: SafeArea(
             child: Column(
               children: [
-                const SizedBox(height: _kAlturaBarra),
+                SizedBox(height: _pantallaCompleta ? 0 : _kAlturaBarra),
                 Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: _pantallaCompleta ? _kFranjaCompleta : 0,
+                    ),
                   // La sombra despega el video del fondo desenfocado. Va en
                   // esta capa, detrás del reproductor: en la página quedaría
                   // pintada encima del video.
@@ -1112,18 +1304,19 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
                       ),
                     ),
                   ),
+                  ),
                 ),
                 // Los mismos 16 px que separan el video del texto en las
                 // páginas: la barra vive dentro de ese hueco, sin moverlo.
                 SizedBox(
-                  height: 16,
+                  height: _pantallaCompleta ? 3 : 16,
                   child: Align(
                     alignment: Alignment.topCenter,
                     child: _BarraProgreso(controller: c),
                   ),
                 ),
                 // El mismo hueco que ocupa la información en las páginas.
-                const SizedBox(height: _kAlturaInfo),
+                SizedBox(height: _pantallaCompleta ? 0 : _kAlturaInfo),
               ],
             ),
           ),
@@ -1150,6 +1343,10 @@ const double _kAlturaInfo = 148;
 /// del reproductor: si cada una la midiera por su cuenta, el video dejaría
 /// de caer sobre su miniatura.
 const double _kAlturaBarra = 84;
+
+/// En pantalla completa, la franja a la derecha del video donde va el botón
+/// de salir: así no queda encima del reproductor.
+const double _kFranjaCompleta = 56;
 
 /// Una página del feed: hueco del video, título, canal y chips.
 ///
@@ -1354,6 +1551,145 @@ class _FondoInmersivo extends StatelessWidget {
 /// El paquete la esconde junto con los controles (`hideControls`), así que
 /// se dibuja aquí. Solo esta barrita se repinta con cada tic de posición, no
 /// la pantalla.
+/// Una franja táctil, invisible mientras no se toca, justo encima de
+/// [_BarraProgreso]. Al arrastrarla (o tocarla) dibuja una barra más gruesa
+/// con su punto y el tiempo, y al soltar salta a ese punto del video.
+///
+/// No dibuja nada sobre el video salvo mientras se arrastra (los términos de
+/// YouTube prohíben taparlo). La franja que recibe el dedo sí lo pisa 18 px,
+/// pero es transparente: es la misma idea que el feed, que también está
+/// encima del video para recibir los toques.
+class _BarraBuscar extends StatefulWidget {
+  final YoutubePlayerController controller;
+  final bool pantallaCompleta;
+
+  const _BarraBuscar({required this.controller, required this.pantallaCompleta});
+
+  @override
+  State<_BarraBuscar> createState() => _BarraBuscarState();
+}
+
+class _BarraBuscarState extends State<_BarraBuscar> {
+  static const double _alto = 36;
+
+  /// Dónde está el dedo (0–1), o null si no se está arrastrando.
+  double? _destino;
+
+  Duration get _total => widget.controller.metadata.duration;
+
+  void _mover(double x, double ancho) {
+    if (_total == Duration.zero) return; // sin duración aún no hay a dónde ir
+    setState(() => _destino = (x / ancho).clamp(0.0, 1.0));
+  }
+
+  void _soltar() {
+    final d = _destino;
+    if (d == null) return;
+    widget.controller.seekTo(
+      Duration(milliseconds: (_total.inMilliseconds * d).round()),
+      allowSeekAhead: true,
+    );
+    setState(() => _destino = null);
+  }
+
+  static String _hms(Duration t) {
+    final m = t.inMinutes, s = t.inSeconds % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // La línea de la barra: arriba del hueco de 16 px que separa el video
+    // del texto, o pegada abajo en pantalla completa (ver `_capaDelReproductor`).
+    final abajo = MediaQuery.of(context).padding.bottom +
+        (widget.pantallaCompleta ? 1.5 : _kAlturaInfo + 16 - 1.5);
+
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: (abajo - _alto / 2).clamp(0.0, double.infinity),
+      height: _alto,
+      child: LayoutBuilder(
+        builder: (context, caja) {
+          final ancho = caja.maxWidth;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (e) => _mover(e.localPosition.dx, ancho),
+            onHorizontalDragUpdate: (e) => _mover(e.localPosition.dx, ancho),
+            onHorizontalDragEnd: (_) => _soltar(),
+            onHorizontalDragCancel: () => setState(() => _destino = null),
+            onTapDown: (e) => _mover(e.localPosition.dx, ancho),
+            onTapUp: (_) => _soltar(),
+            onTapCancel: () => setState(() => _destino = null),
+            child: _destino == null
+                ? const SizedBox.expand()
+                : _dibujo(_destino!, ancho),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _dibujo(double d, double ancho) {
+    final x = d * ancho;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // La barra gruesa, tapando la fina de abajo mientras se arrastra.
+        Positioned(
+          left: 0,
+          right: 0,
+          top: _alto / 2 - 3,
+          height: 6,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: d,
+              backgroundColor: Colors.white.withOpacity(0.25),
+              valueColor: const AlwaysStoppedAnimation(AppColors.accentCyan),
+            ),
+          ),
+        ),
+        Positioned(
+          left: x - 8,
+          top: _alto / 2 - 8,
+          child: Container(
+            width: 16,
+            height: 16,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        // El tiempo, arriba del dedo para que el dedo no lo tape.
+        Positioned(
+          left: (x - 50).clamp(4.0, ancho - 104),
+          bottom: _alto + 6,
+          width: 100,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.7),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '${_hms(_total * d)} / ${_hms(_total)}',
+                style: GoogleFonts.poppins(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _BarraProgreso extends StatelessWidget {
   final YoutubePlayerController controller;
 
@@ -1391,12 +1727,14 @@ class _BarraSuperior extends StatelessWidget {
   final VoidCallback onSalir;
   final VoidCallback? onCanales;
   final VoidCallback onBuscar;
+  final VoidCallback onPantallaCompleta;
   final bool buscandoDestacado;
 
   const _BarraSuperior({
     required this.onSalir,
     required this.onCanales,
     required this.onBuscar,
+    required this.onPantallaCompleta,
     required this.buscandoDestacado,
   });
 
@@ -1424,6 +1762,11 @@ class _BarraSuperior extends StatelessWidget {
                 )
               else
                 const SizedBox(width: 46),
+              _BotonCircular(
+                icono: Icons.fullscreen_rounded,
+                etiqueta: 'Completa',
+                onTap: onPantallaCompleta,
+              ),
               _BotonCircular(
                 icono: Icons.search_rounded,
                 etiqueta: 'Buscar',
@@ -1453,7 +1796,7 @@ class _BotonCircular extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Column(
@@ -1648,7 +1991,7 @@ class PanelBuscador extends StatelessWidget {
                           ),
                         ),
                         if (controller.text.isNotEmpty)
-                          GestureDetector(
+                          Tocable(
                             onTap: controller.clear,
                             child: Padding(
                               padding: const EdgeInsets.only(right: 12),
@@ -1664,7 +2007,7 @@ class PanelBuscador extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
-                GestureDetector(
+                Tocable(
                   onTap: onCerrar,
                   child: Container(
                     height: 44,
@@ -1748,7 +2091,7 @@ class PanelBuscador extends StatelessWidget {
                           final thumb =
                               'https://img.youtube.com/vi/$videoId/mqdefault.jpg';
 
-                          return GestureDetector(
+                          return Tocable(
                             onTap: () => onElegir(v),
                             child: Container(
                               margin: const EdgeInsets.only(bottom: 10),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../utils/app_colors.dart';
+import '../common/tocable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WIDGET PURAMENTE VISUAL — sin lógica de negocio
@@ -119,7 +120,7 @@ class _YoutubeHeader extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          GestureDetector(
+          Tocable(
             onTap: onBack,
             child: Container(
               width: 44,
@@ -223,7 +224,7 @@ class _CategoryChips extends StatelessWidget {
           final isSelected = categoriaSeleccionada == cat['nombre'];
           final catColor = info['color'] as Color;
 
-          return GestureDetector(
+          return Tocable(
             onTap: () => onSeleccionar(
               cat['id'].toString(),
               cat['nombre'].toString(),
@@ -455,7 +456,7 @@ class _ErrorSection extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 20),
-              GestureDetector(
+              Tocable(
                 onTap: onRetry,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -530,7 +531,7 @@ class YoutubeVideoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onTap,
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),

@@ -9,6 +9,7 @@ import '../../utils/catalogo_categorias.dart';
 import '../common/avatar_nino.dart';
 import '../common/dialogo_premium.dart';
 import '../common/serenity_header.dart';
+import '../common/tocable.dart';
 
 const _dangerSoft = Color(0xFFBE7D8A);
 const _dangerBorder = Color(0xFF6B3F49);
@@ -425,7 +426,7 @@ class _ProfileHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SerenityHeader(
-      derecha: _HeaderIconButton(
+      derecha: HeaderIconButton(
         icon: Icons.switch_account_rounded,
         tooltip: 'Cambiar de perfil',
         onTap: onSwitchProfile,
@@ -434,48 +435,6 @@ class _ProfileHeader extends StatelessWidget {
   }
 }
 
-// ─── BOTÓN ÍCONO HEADER ───────────────────────────────────────────────────────
-class _HeaderIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _HeaderIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: AppColors.bgCard,
-            border: Border.all(
-              color: AppColors.accentCyan.withOpacity(0.4),
-              width: 1.5,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.accentCyan.withOpacity(0.15),
-                blurRadius: 12,
-                spreadRadius: 1,
-              ),
-            ],
-          ),
-          child: Icon(icon, color: AppColors.accentCyan, size: 20),
-        ),
-      ),
-    );
-  }
-}
 
 // ─── AVATAR ───────────────────────────────────────────────────────────────────
 class _AvatarSection extends StatelessWidget {
@@ -732,7 +691,7 @@ class DarkInfoRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          GestureDetector(
+          Tocable(
             onTap: onChangeTap,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -779,7 +738,7 @@ class _LogoutButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Tocable(
       onTap: onLogout,
       child: Container(
         width: double.infinity,
@@ -849,7 +808,7 @@ class _DangerZone extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          GestureDetector(
+          Tocable(
             onTap: onEliminar,
             child: Container(
               width: double.infinity,

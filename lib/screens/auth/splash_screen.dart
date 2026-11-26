@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../servicces/auth_service.dart';
+import '../../utils/columna_tablet.dart';
 import '../../servicces/firestore_service.dart';
 import '../../servicces/device_id_service.dart';
 import '../../servicces/notification_service.dart';
@@ -136,8 +137,10 @@ class _SplashScreenState extends State<SplashScreen>
     return PageRouteBuilder<T>(
       transitionDuration: const Duration(milliseconds: 220),
       pageBuilder: (_, _, _) => destino,
-      transitionsBuilder: (_, animacion, _, hijo) =>
-          FadeTransition(opacity: animacion, child: hijo),
+      // `PageRouteBuilder` no pasa por el tema de transiciones: la columna
+      // de tablet se pone a mano.
+      transitionsBuilder: (context, animacion, _, hijo) => FadeTransition(
+          opacity: animacion, child: columnaTablet(context, hijo)),
     );
   }
 

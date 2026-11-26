@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '/widgets/parent/sobre_nosotros_body.dart';
+import '../auth/role_selection_screen.dart';
 
 class SobreNosotrosScreen extends StatefulWidget {
   final String parentEmail;
@@ -25,6 +26,17 @@ class _SobreNosotrosScreenState extends State<SobreNosotrosScreen>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return SobreNosotrosBody();
+    return SobreNosotrosBody(
+      onSwitchProfile: () => Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RoleSelectionScreen(
+            email:    widget.parentEmail,
+            userName: widget.userName,
+            userId:   widget.userId,
+          ),
+        ),
+      ),
+    );
   }
 }

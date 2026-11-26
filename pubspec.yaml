@@ -2,8 +2,7 @@ name: serenity_app
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.0+1
-
+version: 1.0.0+2
 environment:
   sdk: '>=3.10.0 <4.0.0'
 
@@ -29,46 +28,46 @@ dependencies:
   flutter_local_notifications: ^17.2.4
   cloud_firestore: ^5.6.12
   # Necesario para llamar a las Cloud Functions resolverCanal y videosDeCanal.
-  # Se fija la línea 5.x porque la 6.x exige firebase_core ^4, y aquí estamos
+  # Se fija la lÃ­nea 5.x porque la 6.x exige firebase_core ^4, y aquÃ­ estamos
   # en firebase_core ^3.8.1.
   cloud_functions: ^5.6.2
   crypto: ^3.0.3
   # Reproductor oficial de YouTube (IFrame API). Es la forma permitida de
   # reproducir videos y no se toca.
   youtube_player_flutter: ^9.0.2
-  # ❌ ELIMINADO: youtube_explode_dart
-  # Funcionaba haciendo ingeniería inversa de la API interna de YouTube, lo
-  # que va contra los Términos de Servicio y se rompe cuando YouTube cambia.
+  # âŒ ELIMINADO: youtube_explode_dart
+  # Funcionaba haciendo ingenierÃ­a inversa de la API interna de YouTube, lo
+  # que va contra los TÃ©rminos de Servicio y se rompe cuando YouTube cambia.
   # Sustituido por la API oficial (YouTube Data v3) desde Cloud Functions.
   local_auth: ^2.3.0
   # Reproduce el video de bienvenida que se ve la primera vez que se abre la
   # app. Es un archivo local del propio APK: no descarga nada ni necesita
-  # internet, así que funciona aunque el usuario abra la app sin señal.
+  # internet, asÃ­ que funciona aunque el usuario abra la app sin seÃ±al.
   video_player: ^2.8.6
-  # Google Play Billing. Es el plugin oficial de Flutter; no se usó RevenueCat
+  # Google Play Billing. Es el plugin oficial de Flutter; no se usÃ³ RevenueCat
   # ni similares porque el proyecto ya tiene Cloud Functions donde verificar la
-  # compra, y un intermediario más significaría darle los datos de ingresos —y
-  # eventualmente una comisión— a un tercero que aquí no aporta nada.
+  # compra, y un intermediario mÃ¡s significarÃ­a darle los datos de ingresos â€”y
+  # eventualmente una comisiÃ³nâ€” a un tercero que aquÃ­ no aporta nada.
   in_app_purchase: ^3.2.0
   provider: ^6.1.2
-  # ❌ ELIMINADAS: flutter_overlay_window y flutter_foreground_task
+  # âŒ ELIMINADAS: flutter_overlay_window y flutter_foreground_task
   #
   # Ninguna de las dos se importaba en un solo archivo de lib/. Pero sus
-  # manifiestos SÍ se fusionaban con el de la app y le metían permisos:
+  # manifiestos SÃ se fusionaban con el de la app y le metÃ­an permisos:
   # SYSTEM_ALERT_WINDOW (dibujar sobre otras apps), FOREGROUND_SERVICE y
   # FOREGROUND_SERVICE_SPECIAL_USE.
   #
-  # Esos permisos, junto a los de ubicación y cámara, hacían que Play
-  # Protect bloqueara la instalación por parecerse a software espía. Y son
-  # justo los que la revisión de Play mira con lupa en una app que maneja
+  # Esos permisos, junto a los de ubicaciÃ³n y cÃ¡mara, hacÃ­an que Play
+  # Protect bloqueara la instalaciÃ³n por parecerse a software espÃ­a. Y son
+  # justo los que la revisiÃ³n de Play mira con lupa en una app que maneja
   # datos de menores.
   #
-  # Quitarlas de aquí es lo que de verdad los elimina: borrarlos del
+  # Quitarlas de aquÃ­ es lo que de verdad los elimina: borrarlos del
   # AndroidManifest no sirve si el plugin los sigue declarando en el suyo,
-  # porque la fusión de manifiestos vuelve a agregarlos.
+  # porque la fusiÃ³n de manifiestos vuelve a agregarlos.
   #
   # El modo kiosco no las usaba: funciona con startLockTask() del sistema,
-  # a través del MethodChannel de MainActivity.kt.
+  # a travÃ©s del MethodChannel de MainActivity.kt.
 
 dev_dependencies:
   flutter_test:
@@ -89,35 +88,35 @@ flutter:
   uses-material-design: true
 
   assets:
-    # ── FUENTES EMPAQUETADAS ────────────────────────────────────────────
+    # â”€â”€ FUENTES EMPAQUETADAS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     #
     # Sin esto, google_fonts DESCARGA Poppins por internet la primera vez
-    # que se usa cada peso, y la guarda en el teléfono. Consecuencias:
+    # que se usa cada peso, y la guarda en el telÃ©fono. Consecuencias:
     #
-    #   · Un usuario nuevo sin señal veía la app con la fuente del sistema.
-    #   · El primer arranque gastaba datos bajando tipografías.
-    #   · El texto podía cambiar de forma a mitad de pantalla, al llegar la
+    #   Â· Un usuario nuevo sin seÃ±al veÃ­a la app con la fuente del sistema.
+    #   Â· El primer arranque gastaba datos bajando tipografÃ­as.
+    #   Â· El texto podÃ­a cambiar de forma a mitad de pantalla, al llegar la
     #     descarga y volver a pintar.
     #
-    # Van declaradas aquí en `assets:` y NO en `fonts:` a propósito: así es
-    # como google_fonts las encuentra —busca en el manifiesto de recursos
-    # archivos con el patrón Poppins-<Variante>.ttf—. Puestas en `fonts:` no
-    # las vería y seguiría descargándolas.
+    # Van declaradas aquÃ­ en `assets:` y NO en `fonts:` a propÃ³sito: asÃ­ es
+    # como google_fonts las encuentra â€”busca en el manifiesto de recursos
+    # archivos con el patrÃ³n Poppins-<Variante>.ttfâ€”. Puestas en `fonts:` no
+    # las verÃ­a y seguirÃ­a descargÃ¡ndolas.
     #
     # Son exactamente los 7 pesos que usa la app, contados uno por uno sobre
     # las 413 llamadas a GoogleFonts.poppins() que hay en lib/. Empaquetar
-    # los 18 que existen sumaría 2,8 MB al APK por variantes que nadie usa.
+    # los 18 que existen sumarÃ­a 2,8 MB al APK por variantes que nadie usa.
     - assets/google_fonts/
-    # ⚠️ El video de bienvenida va en assets/video/intro.mp4
-    #    Debe ser MP4 con H.264 + AAC: es lo único que reproducen TODOS los
-    #    Android. Un MP4 con H.265/HEVC se ve en un teléfono nuevo y falla en
-    #    uno de gama baja, que es justo el que más va a tener esta app.
+    # âš ï¸ El video de bienvenida va en assets/video/intro.mp4
+    #    Debe ser MP4 con H.264 + AAC: es lo Ãºnico que reproducen TODOS los
+    #    Android. Un MP4 con H.265/HEVC se ve en un telÃ©fono nuevo y falla en
+    #    uno de gama baja, que es justo el que mÃ¡s va a tener esta app.
     - assets/video/
     - assets/images/
     - assets/images/animales/
     - assets/images/icons/
     - assets/images/animales_con_acciones/
-    # Las fotos de perfil que puede elegir el niño. Son PNG circulares de
+    # Las fotos de perfil que puede elegir el niÃ±o. Son PNG circulares de
     # 384 px con el fondo transparente; las seis juntas pesan 94 KB porque
-    # van con paleta reducida — son dibujos planos y no pierden nada.
+    # van con paleta reducida â€” son dibujos planos y no pierden nada.
     - assets/images/avatares/

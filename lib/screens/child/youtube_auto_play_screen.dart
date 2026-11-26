@@ -1109,8 +1109,6 @@ class _YoutubeAutoPlayScreenState extends State<YoutubeAutoPlayScreen> {
                         }
                         return _PaginaDeVideo(
                           video: _videos[i],
-                          // El contador es de la sesión, no de la página.
-                          posicion: '${i + 1}/${_videos.length}',
                           // La página actual cuando ya suena, y la
                           // siguiente cuando la reserva ya tiene su primer
                           // cuadro: así al deslizar entra el video, no la
@@ -1355,7 +1353,6 @@ const double _kFranjaCompleta = 56;
 /// lo taparía. El desenfocado es `_FondoInmersivo`, la capa más baja.
 class _PaginaDeVideo extends StatelessWidget {
   final Map<String, dynamic> video;
-  final String posicion;
 
   /// Es la página que suena y el video ya arrancó: el hueco se deja vacío
   /// para que se vea el reproductor. Si no, va la miniatura.
@@ -1364,7 +1361,6 @@ class _PaginaDeVideo extends StatelessWidget {
 
   const _PaginaDeVideo({
     required this.video,
-    required this.posicion,
     required this.dejarVerVideo,
     required this.pausado,
   });
@@ -1374,7 +1370,6 @@ class _PaginaDeVideo extends StatelessWidget {
     final id = (video['video_id'] ?? '').toString();
     final titulo = (video['titulo'] ?? 'Video').toString();
     final canal = (video['canal'] ?? '').toString();
-    final categoria = (video['categoria'] ?? '').toString();
 
     return SafeArea(
       child: Column(
@@ -1462,22 +1457,10 @@ class _PaginaDeVideo extends StatelessWidget {
                       ],
                     ),
                   ],
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      if (categoria.isNotEmpty)
-                        ChipWidget(
-                          label: categoria,
-                          color: AppColors.accentCyan,
-                        ),
-                      ChipWidget(
-                        label: posicion,
-                        color: AppColors.textMuted,
-                      ),
-                    ],
-                  ),
+                  // Sin "56/300" ni la categoría (26-11-2026): el contador
+                  // le decía al niño cuánto le faltaba y la categoría no le
+                  // aportaba nada. El alto del bloque NO cambia: es
+                  // `_kAlturaInfo`, compartido con la capa del reproductor.
                 ],
               ),
             ),
@@ -2087,7 +2070,6 @@ class PanelBuscador extends StatelessWidget {
                           final videoId = v['video_id'] as String? ?? '';
                           final tituloV = v['titulo'] as String? ?? 'Sin título';
                           final canalV = v['canal'] as String? ?? '';
-                          final categoriaV = v['categoria'] as String? ?? '';
                           final thumb =
                               'https://img.youtube.com/vi/$videoId/mqdefault.jpg';
 
@@ -2155,33 +2137,6 @@ class PanelBuscador extends StatelessWidget {
                                             ),
                                           ),
                                         ],
-                                        if (categoriaV.isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 7,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: AppColors.accentCyan
-                                                  .withOpacity(0.10),
-                                              borderRadius:
-                                                  BorderRadius.circular(20),
-                                              border: Border.all(
-                                                color: AppColors.accentCyan
-                                                    .withOpacity(0.25),
-                                              ),
-                                            ),
-                                            child: Text(
-                                              categoriaV,
-                                              style: GoogleFonts.poppins(
-                                                color: AppColors.accentCyan,
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
                                       ],
                                     ),
                                   ),
@@ -2199,39 +2154,6 @@ class PanelBuscador extends StatelessWidget {
                       ),
           ),
         ],
-        ),
-      ),
-    );
-  }
-}
-
-class ChipWidget extends StatelessWidget {
-  final String label;
-  final Color color;
-
-  const ChipWidget({
-    super.key,
-    required this.label,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: AppColors.bgCard,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: color.withOpacity(0.35),
-        ),
-      ),
-      child: Text(
-        label,
-        style: GoogleFonts.poppins(
-          color: color,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
         ),
       ),
     );

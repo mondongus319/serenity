@@ -58,6 +58,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "215690310787-5amni9g96tn8h97og2roc2m9uj3ca8da.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.serenityapp.parental",
+            "certificate_hash": "5130702b6642624e4540b398f68d9cc1c50f544b"
+          }
+        },
+        {
           "client_id": "215690310787-cl4660dmufo008g6419g78n729jpjqd0.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

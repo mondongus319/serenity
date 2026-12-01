@@ -33,6 +33,13 @@ const youtubeApiKey = defineSecret("YOUTUBE_API_KEY");
 // 1 unidad por llamada, traiga 15 o 50.
 const MAX_VIDEOS_POR_CANAL      = 25;
 
+// Los youtubers piden más (1-12-2026). Con 25 y sin Shorts, a varios les
+// quedaban 4 o 5 videos: en la lista del niño se agotaban en los primeros
+// 16 puestos y el resto del día ya no salía ninguno. Cien cuestan ~4
+// unidades de cuota por youtuber (2 páginas de playlistItems + 2 de
+// videos.list), unas 110 al día para 27 youtubers.
+const MAX_VIDEOS_POR_YOUTUBER   = 100;
+
 // La función tiene un límite duro de 540 s (9 min). Al llegar a este umbral
 // el fetch se detiene por su cuenta y guarda lo que alcanzó, en vez de que
 // Google lo mate a mitad sin dejar rastro (que es lo que pasó el 13-08-2026:
@@ -75,10 +82,14 @@ function parseDuracionISO(iso) {
 }
 
 
-function esTituloExcluido(titulo) {
+/// [permitirShorts]: los youtubers sí pueden traer Shorts (ver
+/// `ejecutarFetchCanalesYoutubers`); ahí "#shorts" en el título no excluye.
+/// Directos y podcasts se excluyen siempre.
+function esTituloExcluido(titulo, { permitirShorts = false } = {}) {
   if (!titulo) return false;
   const lower = titulo.toLowerCase();
-  return TITULOS_EXCLUIDOS.some((t) => lower.includes(t));
+  return TITULOS_EXCLUIDOS.some((t) =>
+    lower.includes(t) && !(permitirShorts && t.startsWith("#short")));
 }
 
 
@@ -713,20 +724,30 @@ async function ejecutarFetchCanalesYoutubers(apiKey) {
       if (!channelId) { totalErrores++; continue; }
 
       // ✅ Antes: obtenerVideosViaRss(). Ahora API oficial vía playlistItems.
-      const videosCanal = await obtenerVideosDeCanalOficial(channelId, apiKey);
+      const videosCanal =
+        await obtenerVideosDeCanalOficial(channelId, apiKey, MAX_VIDEOS_POR_YOUTUBER);
       if (!videosCanal.length) continue;
 
-      const videosPretitulo = videosCanal.filter((v) => v.video_id && !esTituloExcluido(v.titulo));
+      const videosPretitulo = videosCanal.filter((v) =>
+        v.video_id && !esTituloExcluido(v.titulo, { permitirShorts: true }));
       if (!videosPretitulo.length) continue;
 
       const videoIds    = videosPretitulo.map((v) => v.video_id);
       const duracionMap = await validarDuracionCanales(videoIds, apiKey);
 
+      // ── LOS YOUTUBERS SÍ TRAEN SHORTS (1-12-2026) ──────────────────────
+      //
+      // En el catálogo siguen prohibidos (`MIN_DURACION_SEGUNDOS`), pero
+      // aquí el canal lo eligió el niño o el padre, y muchos youtubers
+      // infantiles suben sobre todo Shorts: con el mínimo de 60 s se iban
+      // 245 de 619. El reproductor ya encaja un video vertical sin recortarlo.
+      //
+      // `> 0` y no `>= 1`: un directo en curso o un estreno programado tiene
+      // duración 0, y esos siguen fuera.
       const videosFiltrados = videosPretitulo.filter((v) => {
         const meta = duracionMap[v.video_id];
-        // El mínimo deja fuera los Shorts (245 de 619 videos de youtubers).
         return meta &&
-          meta.duracion_segundos >= MIN_DURACION_SEGUNDOS &&
+          meta.duracion_segundos > 0 &&
           meta.duracion_segundos <= MAX_DURACION_CANALES_SEG;
       });
 

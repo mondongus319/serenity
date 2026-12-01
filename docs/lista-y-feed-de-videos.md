@@ -562,3 +562,28 @@ YouTube (un WebView que baja el código del reproductor y luego el video).
 Ese tiempo no lo controla la app. Lo que sí se puede probar, midiendo en un
 teléfono modesto con `flutter run --release`: montar la reserva solo cuando
 el primer video ya suena, para que los dos WebViews no compitan al arrancar.
+
+---
+
+## 14. El orden, revisado con datos reales; youtubers con más videos y Shorts (01-12-2026)
+
+**El orden se cumple.** Probado con el mismo código de la app sobre los datos
+reales de tres niños: `PccY` con canales del padre (sara), `cccY` sin ellos
+(nicol), lo fijado primero (Mariana1). Las categorías del catálogo se turnan
+y el padre y el hijo obtienen la lista idéntica aunque la armen en otro orden.
+
+**Lo que no se veía:** los youtubers se agotaban al principio. Cada ciclo de
+4 gasta uno, y con 25 videos por canal menos los Shorts a varios les quedaban
+4 o 5: a sara el último le salía en el puesto 16 de 511.
+
+Arreglo en `ejecutarFetchCanalesYoutubers`:
+
+- `MAX_VIDEOS_POR_YOUTUBER = 100` (antes 25, el mismo tope que los canales
+  del catálogo). ~4 unidades de cuota por youtuber al día.
+- **Shorts permitidos solo en youtubers.** Duración `> 0` (un directo en
+  curso o un estreno tiene 0) y `esTituloExcluido(..., { permitirShorts:
+  true })`, que deja pasar "#shorts" pero sigue sacando "en vivo" y
+  "podcast". En el catálogo nada cambia.
+
+Aplica tras `firebase deploy --only functions`, en la siguiente corrida de
+`fetchYoutubersScheduled` (6:30 a. m.).

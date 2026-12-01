@@ -1330,13 +1330,28 @@ async function notificarAlPadre({ padreId, titulo, cuerpo, datos }) {
     .collection("sesiones")
     .where("id_usuario", "==", padreId)
     .where("tipo_usuario", "==", "padre")
-    .limit(5)
     .get();
 
   if (sesionesSnap.empty) return 0;
 
+  // ── LAS 5 MÁS RECIENTES, NO LAS 5 PRIMERAS (1-12-2026) ─────────────────
+  //
+  // Esto era `.limit(5)` sin ordenar, y Firestore devuelve por id de
+  // documento. Con más de 5 sesiones (cada emulador, reinstalación o teléfono
+  // nuevo deja una), el teléfono que el padre usa HOY podía quedar fuera y el
+  // aviso se iba a tokens viejos que siguen válidos — un emulador apagado.
+  // Medido: un padre con 7 sesiones, la de hoy era la séptima por id.
+  //
+  // Se ordena en memoria y no con `orderBy`: ese filtro doble más orden
+  // pediría un índice compuesto, y un padre no tiene tantas sesiones.
+  const recientes = sesionesSnap.docs
+    .sort((a, b) =>
+      (b.data().ultimo_acceso?.toMillis?.() ?? 0) -
+      (a.data().ultimo_acceso?.toMillis?.() ?? 0))
+    .slice(0, 5);
+
   const candidatos = [];
-  sesionesSnap.docs.forEach((doc) => {
+  recientes.forEach((doc) => {
     const token = doc.data().device_token;
     if (token && token.length > 10 && !candidatos.includes(token)) candidatos.push(token);
   });
